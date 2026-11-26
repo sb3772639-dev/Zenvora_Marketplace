@@ -1,0 +1,549 @@
+import 'dotenv/config';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import express from 'express';
+import type { Request, Response, NextFunction } from 'express';
+import { initializeApp, getApps, getApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+
+const firebaseConfigPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+let firebaseProjectId = '';
+if (fs.existsSync(firebaseConfigPath)) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8'));
+    if (typeof parsed.projectId === 'string' && parsed.projectId !== 'remixed-project-id') {
+      firebaseProjectId = parsed.projectId;
+    }
+  } catch {
+    firebaseProjectId = '';
+  }
+}
+
+const adminApp =
+  firebaseProjectId !== ''
+    ? getApps().length > 0
+      ? getApp()
+      : initializeApp({ projectId: firebaseProjectId })
+    : null;
+
+interface AuthUser {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+}
+
+interface AuthedRequest extends Request {
+  authUser?: AuthUser;
+}
+
+// Simple sliding-window in-memory rate limiter
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function rateLimit(maxRequests: number, windowMs: number) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const key = `${req.path}:${ip}`;
+    const now = Date.now();
+    const bucket = rateBuckets.get(key);
+    if (!bucket || now > bucket.resetAt) {
+      rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+      next();
+      return;
+    }
+    if (bucket.count >= maxRequests) {
+      res.status(429).json({ error: 'Too many requests. Please wait a moment and try again.' });
+      return;
+    }
+    bucket.count += 1;
+    next();
+  };
+}
+
+async function verifyFirebaseAuth(req: AuthedRequest, res: Response, next: NextFunction) {
+  if (!adminApp) {
+    res.status(503).json({ error: 'Authentication service is not configured.' });
+    return;
+  }
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Missing Authorization Bearer token.' });
+    return;
+  }
+  const token = authHeader.slice('Bearer '.length).trim();
+  if (!token) {
+    res.status(401).json({ error: 'Empty authentication token.' });
+    return;
+  }
+  try {
+    const decoded = await getAuth(adminApp).verifyIdToken(token);
+    req.authUser = {
+      uid: decoded.uid,
+      email: typeof decoded.email === 'string' ? decoded.email : '',
+      emailVerified: Boolean(decoded.email_verified),
+    };
+    next();
+  } catch {
+    res.status(401).json({ error: 'Invalid or expired Firebase ID token.' });
+  }
+}
+
+function getPaymentProviderStatus() {
+  const jcMissing: string[] = [];
+  if (!process.env.JAZZCASH_MERCHANT_ID) jcMissing.push('JAZZCASH_MERCHANT_ID');
+  if (!process.env.JAZZCASH_PASSWORD) jcMissing.push('JAZZCASH_PASSWORD');
+  if (!process.env.JAZZCASH_INTEGRITY_SALT) jcMissing.push('JAZZCASH_INTEGRITY_SALT');
+
+  const epMissing: string[] = [];
+  if (!process.env.EASYPAISA_STORE_ID) epMissing.push('EASYPAISA_STORE_ID');
+  if (!process.env.EASYPAISA_HASH_KEY) epMissing.push('EASYPAISA_HASH_KEY');
+
+  return {
+    cod: {
+      configured: true,
+      mode: 'live',
+      label: 'Cash on Delivery (COD)',
+    },
+    jazzcash: {
+      configured: jcMissing.length === 0,
+      env: process.env.JAZZCASH_ENV === 'production' ? 'production' : 'sandbox',
+      missingVars: jcMissing,
+      endpoint:
+        process.env.JAZZCASH_ENV === 'production'
+          ? 'https://payments.jazzcash.com.pk/CustomerPortal/transactionmanagement/merchantform/'
+          : 'https://sandbox.jazzcash.com.pk/CustomerPortal/transactionmanagement/merchantform/',
+    },
+    easypaisa: {
+      configured: epMissing.length === 0,
+      env: process.env.EASYPAISA_ENV === 'production' ? 'production' : 'sandbox',
+      missingVars: epMissing,
+      endpoint:
+        process.env.EASYPAISA_ENV === 'production'
+          ? 'https://easypay.easypaisa.com.pk/easypay/Index.jsf'
+          : 'https://easypaystg.easypaisa.com.pk/easypay/Index.jsf',
+    },
+  };
+}
+
+function computeJazzCashHash(params: Record<string, string>, integritySalt: string): string {
+  const sortedKeys = Object.keys(params)
+    .filter((k) => k !== 'pp_SecureHash' && params[k] !== '')
+    .sort();
+  const payload = [integritySalt, ...sortedKeys.map((k) => params[k])].join('&');
+  return crypto.createHmac('sha256', integritySalt).update(payload).digest('hex').toUpperCase();
+}
+
+function formatJazzCashTimestamp(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return (
+    date.getFullYear() +
+    pad(date.getMonth() + 1) +
+    pad(date.getDate()) +
+    pad(date.getHours()) +
+    pad(date.getMinutes()) +
+    pad(date.getSeconds())
+  );
+}
+
+const uploadsDir = path.resolve(process.cwd(), 'uploads');
+if (!fs.existsSync(uploadsDir)) {
+  fs.mkdirSync(uploadsDir, { recursive: true });
+}
+
+async function startServer() {
+  const app = express();
+  app.set('trust proxy', 1);
+
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+
+  app.use('/api', rateLimit(120, 60_000));
+  app.use(express.json({ limit: '5mb' }));
+  app.use(express.urlencoded({ extended: false }));
+
+  // Serve uploaded seller product assets safely
+  app.get('/uploads/:filename', (req, res) => {
+    const safeName = path.basename(req.params.filename);
+    if (!/^[a-zA-Z0-9_-]+\.(png|jpg|jpeg|webp)$/.test(safeName)) {
+      res.status(400).json({ error: 'Invalid filename.' });
+      return;
+    }
+    const targetPath = path.resolve(uploadsDir, safeName);
+    if (!targetPath.startsWith(uploadsDir + path.sep) || !fs.existsSync(targetPath)) {
+      res.status(404).json({ error: 'File not found.' });
+      return;
+    }
+    res.sendFile(targetPath);
+  });
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, service: 'zenvora-marketplace', timestamp: new Date().toISOString() });
+  });
+
+  app.get('/api/payments/config', (_req, res) => {
+    res.json(getPaymentProviderStatus());
+  });
+
+  // Server-side image upload adapter (PNG/JPEG/WebP up to 2MB)
+  app.post('/api/upload', rateLimit(25, 60_000), verifyFirebaseAuth, (req: AuthedRequest, res) => {
+    if (!req.authUser?.emailVerified) {
+      res.status(403).json({ error: 'Verified email required to upload images.' });
+      return;
+    }
+    const { dataUrl } = req.body as { dataUrl?: unknown };
+    if (typeof dataUrl !== 'string') {
+      res.status(400).json({ error: 'Expected base64 image dataUrl string.' });
+      return;
+    }
+    const match = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+    if (!match) {
+      res.status(400).json({ error: 'Only PNG, JPEG, and WebP images are supported.' });
+      return;
+    }
+    const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
+    const buffer = Buffer.from(match[2], 'base64');
+    if (buffer.byteLength === 0 || buffer.byteLength > 2 * 1024 * 1024) {
+      res.status(400).json({ error: 'Image size must be between 1 byte and 2 MB.' });
+      return;
+    }
+    const fileName = `zv_${Date.now()}_${crypto.randomBytes(6).toString('hex')}.${ext}`;
+    const destPath = path.resolve(uploadsDir, fileName);
+    if (!destPath.startsWith(uploadsDir + path.sep)) {
+      res.status(400).json({ error: 'Invalid upload destination.' });
+      return;
+    }
+    fs.writeFileSync(destPath, buffer);
+    res.json({ url: `/uploads/${fileName}` });
+  });
+
+  // Server-side multi-vendor order & commission calculator
+  app.post('/api/checkout/calculate', verifyFirebaseAuth, (req: AuthedRequest, res) => {
+    const body = req.body as {
+      items?: Array<{
+        productId?: string;
+        sellerId?: string;
+        unitPricePkr?: number;
+        quantity?: number;
+      }>;
+      commissionRatePercent?: number;
+      flatShippingPkr?: number;
+      freeShippingThresholdPkr?: number;
+      discountPkr?: number;
+    };
+
+    if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > 50) {
+      res.status(400).json({ error: 'Valid cart items array (1-50 items) is required.' });
+      return;
+    }
+
+    const commissionRate =
+      typeof body.commissionRatePercent === 'number' &&
+      body.commissionRatePercent >= 0 &&
+      body.commissionRatePercent <= 50
+        ? body.commissionRatePercent
+        : 10;
+
+    const flatShipping =
+      typeof body.flatShippingPkr === 'number' && body.flatShippingPkr >= 0
+        ? body.flatShippingPkr
+        : 250;
+
+    const freeThreshold =
+      typeof body.freeShippingThresholdPkr === 'number' && body.freeShippingThresholdPkr >= 0
+        ? body.freeShippingThresholdPkr
+        : 5000;
+
+    const sellerBuckets = new Map<string, number>();
+    let subtotalPkr = 0;
+
+    for (const item of body.items) {
+      if (
+        typeof item.sellerId !== 'string' ||
+        !item.sellerId ||
+        typeof item.unitPricePkr !== 'number' ||
+        item.unitPricePkr <= 0 ||
+        typeof item.quantity !== 'number' ||
+        !Number.isInteger(item.quantity) ||
+        item.quantity < 1 ||
+        item.quantity > 99
+      ) {
+        res.status(400).json({ error: 'Invalid cart item pricing or quantity.' });
+        return;
+      }
+      const lineTotal = Math.round(item.unitPricePkr * item.quantity);
+      subtotalPkr += lineTotal;
+      sellerBuckets.set(item.sellerId, (sellerBuckets.get(item.sellerId) ?? 0) + lineTotal);
+    }
+
+    const discountPkr =
+      typeof body.discountPkr === 'number' && body.discountPkr >= 0
+        ? Math.min(Math.round(body.discountPkr), subtotalPkr)
+        : 0;
+
+    const shippingPkr = subtotalPkr >= freeThreshold ? 0 : flatShipping;
+    const totalPkr = Math.max(0, subtotalPkr - discountPkr + shippingPkr);
+
+    const sellerSplits = Array.from(sellerBuckets.entries()).map(([sellerId, sellerSubtotal]) => {
+      const commissionPkr = Math.round((sellerSubtotal * commissionRate) / 100);
+      const netEarningsPkr = sellerSubtotal - commissionPkr;
+      return {
+        sellerId,
+        subtotalPkr: sellerSubtotal,
+        commissionRate,
+        commissionPkr,
+        netEarningsPkr,
+      };
+    });
+
+    res.json({
+      subtotalPkr,
+      discountPkr,
+      shippingPkr,
+      totalPkr,
+      commissionRate,
+      sellerSplits,
+    });
+  });
+
+  // JazzCash Hosted Checkout Initiation (Sandbox/Production)
+  app.post('/api/payments/jazzcash/initiate', rateLimit(25, 60_000), verifyFirebaseAuth, (req: AuthedRequest, res) => {
+    const status = getPaymentProviderStatus().jazzcash;
+    if (!status.configured) {
+      res.status(503).json({
+        configured: false,
+        provider: 'jazzcash',
+        error: 'JazzCash merchant credentials are not configured on the server.',
+        missingVars: status.missingVars,
+      });
+      return;
+    }
+
+    const { orderId, orderNumber, amountPkr } = req.body as {
+      orderId?: unknown;
+      orderNumber?: unknown;
+      amountPkr?: unknown;
+    };
+
+    if (
+      typeof orderId !== 'string' ||
+      !/^[a-zA-Z0-9_-]{3,128}$/.test(orderId) ||
+      typeof orderNumber !== 'string' ||
+      typeof amountPkr !== 'number' ||
+      amountPkr <= 0
+    ) {
+      res.status(400).json({ error: 'Valid orderId, orderNumber, and positive amountPkr are required.' });
+      return;
+    }
+
+    const now = new Date();
+    const expiry = new Date(now.getTime() + 60 * 60 * 1000);
+    const txnRefNo = `T${formatJazzCashTimestamp(now)}${crypto.randomInt(100, 999)}`;
+    const appOrigin =
+      process.env.APP_URL || `${req.protocol}://${req.get('host') || 'localhost:3000'}`;
+
+    const fields: Record<string, string> = {
+      pp_Version: '1.1',
+      pp_TxnType: 'MWALLET',
+      pp_Language: 'EN',
+      pp_MerchantID: process.env.JAZZCASH_MERCHANT_ID || '',
+      pp_SubMerchantID: '',
+      pp_Password: process.env.JAZZCASH_PASSWORD || '',
+      pp_BankID: 'TBANK',
+      pp_ProductID: 'RETL',
+      pp_TxnRefNo: txnRefNo,
+      pp_Amount: String(Math.round(amountPkr * 100)),
+      pp_TxnCurrency: 'PKR',
+      pp_TxnDateTime: formatJazzCashTimestamp(now),
+      pp_BillReference: orderNumber.slice(0, 20),
+      pp_Description: `Zenvora Order ${orderNumber}`.slice(0, 80),
+      pp_TxnExpiryDateTime: formatJazzCashTimestamp(expiry),
+      pp_ReturnURL: `${appOrigin}/api/payments/jazzcash/callback`,
+      ppmpf_1: orderId,
+      ppmpf_2: req.authUser?.uid || '',
+    };
+
+    fields.pp_SecureHash = computeJazzCashHash(
+      fields,
+      process.env.JAZZCASH_INTEGRITY_SALT || ''
+    );
+
+    res.json({
+      configured: true,
+      env: status.env,
+      actionUrl: status.endpoint,
+      txnRefNo,
+      fields,
+    });
+  });
+
+  // JazzCash Server-Side Callback Verification
+  app.post('/api/payments/jazzcash/callback', (req, res) => {
+    const salt = process.env.JAZZCASH_INTEGRITY_SALT;
+    if (!salt) {
+      res.status(503).json({ verified: false, error: 'JazzCash integrity salt not configured.' });
+      return;
+    }
+    const payload = req.body as Record<string, string>;
+    const receivedHash = typeof payload.pp_SecureHash === 'string' ? payload.pp_SecureHash.toUpperCase() : '';
+    const computedHash = computeJazzCashHash(payload, salt);
+
+    const isValidSignature =
+      receivedHash.length === computedHash.length &&
+      crypto.timingSafeEqual(Buffer.from(receivedHash), Buffer.from(computedHash));
+
+    const isSuccess = isValidSignature && payload.pp_ResponseCode === '000';
+    res.json({
+      verified: isSuccess,
+      signatureValid: isValidSignature,
+      responseCode: payload.pp_ResponseCode || '',
+      responseMessage: payload.pp_ResponseMessage || '',
+      txnRefNo: payload.pp_TxnRefNo || '',
+      orderId: payload.ppmpf_1 || '',
+    });
+  });
+
+  // Easypaisa Hosted Checkout Initiation (Sandbox/Production)
+  app.post('/api/payments/easypaisa/initiate', rateLimit(25, 60_000), verifyFirebaseAuth, (req: AuthedRequest, res) => {
+    const status = getPaymentProviderStatus().easypaisa;
+    if (!status.configured) {
+      res.status(503).json({
+        configured: false,
+        provider: 'easypaisa',
+        error: 'Easypaisa merchant credentials are not configured on the server.',
+        missingVars: status.missingVars,
+      });
+      return;
+    }
+
+    const { orderId, orderNumber, amountPkr } = req.body as {
+      orderId?: unknown;
+      orderNumber?: unknown;
+      amountPkr?: unknown;
+    };
+
+    if (
+      typeof orderId !== 'string' ||
+      !/^[a-zA-Z0-9_-]{3,128}$/.test(orderId) ||
+      typeof orderNumber !== 'string' ||
+      typeof amountPkr !== 'number' ||
+      amountPkr <= 0
+    ) {
+      res.status(400).json({ error: 'Valid orderId, orderNumber, and positive amountPkr are required.' });
+      return;
+    }
+
+    const storeId = process.env.EASYPAISA_STORE_ID || '';
+    const hashKey = process.env.EASYPAISA_HASH_KEY || '';
+    const appOrigin =
+      process.env.APP_URL || `${req.protocol}://${req.get('host') || 'localhost:3000'}`;
+    const formattedAmount = amountPkr.toFixed(1);
+    const expiryDate = formatJazzCashTimestamp(new Date(Date.now() + 60 * 60 * 1000));
+    const postBackURL = `${appOrigin}/api/payments/easypaisa/callback`;
+
+    const hashString = `amount=${formattedAmount}&autoRedirect=1&expiryDate=${expiryDate}&orderRefNum=${orderNumber}&postBackURL=${postBackURL}&storeId=${storeId}`;
+    const cipher = crypto.createCipheriv(
+      'aes-128-ecb',
+      Buffer.from(hashKey.padEnd(16, '0').slice(0, 16), 'utf8'),
+      null
+    );
+    const merchantHashedReq = Buffer.concat([cipher.update(hashString, 'utf8'), cipher.final()]).toString('base64');
+
+    res.json({
+      configured: true,
+      env: status.env,
+      actionUrl: status.endpoint,
+      txnRefNo: orderNumber,
+      fields: {
+        storeId,
+        amount: formattedAmount,
+        postBackURL,
+        orderRefNum: orderNumber,
+        expiryDate,
+        autoRedirect: '1',
+        merchantHashedReq,
+      },
+    });
+  });
+
+  // Easypaisa IPN / Callback Handler
+  app.post('/api/payments/easypaisa/callback', (req, res) => {
+    const hashKey = process.env.EASYPAISA_HASH_KEY;
+    if (!hashKey) {
+      res.status(503).json({ verified: false, error: 'Easypaisa hash key not configured.' });
+      return;
+    }
+    const body = req.body as Record<string, string>;
+    res.json({
+      verified: body.status === '0000' && Boolean(body.orderRefNumber),
+      status: body.status || '',
+      orderRefNumber: body.orderRefNumber || '',
+      desc: body.desc || '',
+    });
+  });
+
+  // Contact form server relay validation
+  app.post('/api/contact', rateLimit(15, 60_000), (req, res) => {
+    const { email, type, message } = req.body as {
+      email?: unknown;
+      type?: unknown;
+      message?: unknown;
+    };
+    if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: 'Valid email address is required.' });
+      return;
+    }
+    if (type !== 'contact' && type !== 'newsletter') {
+      res.status(400).json({ error: 'Invalid submission type.' });
+      return;
+    }
+    if (type === 'contact' && (typeof message !== 'string' || message.trim().length < 5)) {
+      res.status(400).json({ error: 'Please include a message (at least 5 characters).' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  // SEO robots.txt and sitemap.xml
+  app.get('/robots.txt', (req, res) => {
+    const baseUrl = process.env.APP_URL || `${req.protocol}://${req.get('host') || 'localhost:3000'}`;
+    res.type('text/plain').send(`User-agent: *\nAllow: /\nSitemap: ${baseUrl}/sitemap.xml\n`);
+  });
+
+  app.get('/sitemap.xml', (req, res) => {
+    const baseUrl = process.env.APP_URL || `${req.protocol}://${req.get('host') || 'localhost:3000'}`;
+    const pages = ['/', '/?view=catalog', '/?view=seller-register', '/?view=about', '/?view=faq', '/?view=contact'];
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${pages
+      .map((p) => `  <url><loc>${baseUrl}${p.replace(/&/g, '&amp;')}</loc><changefreq>daily</changefreq></url>`)
+      .join('\n')}\n</urlset>`;
+    res.type('application/xml').send(xml);
+  });
+
+  // Vite dev middleware or static production build
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distDir));
+    app.get('/{*splat}', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  const port = Number(process.env.PORT) || 3000;
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`Zenvora Marketplace server listening on http://0.0.0.0:${port}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

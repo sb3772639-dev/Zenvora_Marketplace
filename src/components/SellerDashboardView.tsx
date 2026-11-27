@@ -1,13 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
   BarChart3,
   DollarSign,
   Edit3,
+  Images,
   Package,
   Plus,
   ShoppingBag,
   Store,
   Trash2,
+  Truck,
   Upload,
 } from 'lucide-react';
 import {
@@ -22,12 +26,19 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { CATALOG_IMAGES } from '../assets/catalogImages';
+import { resolveProductImageByName } from '../assets/catalogImages';
 import { useAuth } from '../context/AuthContext';
 import { useMarketplace } from '../context/MarketplaceContext';
+import {
+  DISPATCH_COURIERS,
+  generateTrackingRef,
+  getDeliveryOptionMeta,
+} from '../lib/deliveryPartners';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { formatPkr, formatTimestamp, generateSafeId } from '../lib/formatters';
 import { uploadProductImageFile } from '../lib/storageAdapter';
+import { ParcelDispatchModal } from './ParcelDispatchModal';
+import { ProductImageSlides } from './ProductImageSlides';
 import type {
   AppView,
   CommissionRecord,
@@ -43,8 +54,6 @@ import type {
 interface SellerDashboardViewProps {
   onNavigate: (view: AppView) => void;
 }
-
-const COURIERS = ['TCS Express', 'Leopards Courier', 'Trax', 'M&P', 'PostEx', 'Pakistan Post'];
 
 export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
   const { firebaseUser, sellerApplication, isApprovedSeller } = useAuth();
@@ -72,14 +81,17 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
   const [pStock, setPStock] = useState('10');
   const [pSizes, setPSizes] = useState('Standard');
   const [pColors, setPColors] = useState('Default');
-  const [pImages, setPImages] = useState<string[]>([CATALOG_IMAGES.headphones]);
+  const [pImages, setPImages] = useState<string[]>([]);
   const [newImgUrl, setNewImgUrl] = useState('');
   const [uploadingImg, setUploadingImg] = useState(false);
   const [savingProd, setSavingProd] = useState(false);
   const [prodError, setProdError] = useState<string | null>(null);
 
-  // Order tracking form
-  const [trackingDrafts, setTrackingDrafts] = useState<Record<string, { courier: string; tracking: string }>>({});
+  // Order tracking & rider dispatch form
+  const [trackingDrafts, setTrackingDrafts] = useState<
+    Record<string, { courier: string; tracking: string; riderName: string; riderPhone: string }>
+  >({});
+  const [dispatchSlipOrder, setDispatchSlipOrder] = useState<SellerOrder | null>(null);
 
   // Payout form
   const [payoutAmount, setPayoutAmount] = useState('');
@@ -171,10 +183,10 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
   if (!firebaseUser || !isApprovedSeller) {
     return (
       <div className="max-w-xl mx-auto px-4 py-16 text-center">
-        <div className="bg-white border border-stone-200 rounded-2xl p-8 space-y-4">
-          <Store className="w-10 h-10 text-[#f85606] mx-auto" />
-          <h1 className="text-xl font-bold text-zinc-900">Approved Seller Access Required</h1>
-          <p className="text-sm text-zinc-600">
+        <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-8 space-y-4">
+          <Store className="w-10 h-10 text-[#4D694E] mx-auto" />
+          <h1 className="text-xl font-bold text-[#1E291F]">Approved Seller Access Required</h1>
+          <p className="text-sm text-[#475648]">
             {sellerApplication
               ? `Your store application is currently "${sellerApplication.status}".`
               : 'Apply to become a Zenvora seller to access the Merchant Dashboard.'}
@@ -182,7 +194,7 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
           <button
             type="button"
             onClick={() => onNavigate('seller-register')}
-            className="px-6 py-3 rounded-xl bg-[#f85606] text-white text-sm font-bold"
+            className="px-6 py-3 rounded-xl bg-[#4D694E] text-[#FFF3D5] text-sm font-bold hover:bg-[#3B523C] transition-colors"
           >
             Go to Seller Registration
           </button>
@@ -203,7 +215,7 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
     setPStock('10');
     setPSizes('Standard');
     setPColors('Default');
-    setPImages([CATALOG_IMAGES.headphones]);
+    setPImages([]);
     setProdError(null);
     setShowProdForm(true);
   }
@@ -220,24 +232,44 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
     setPStock(String(prod.stock));
     setPSizes((prod.sizes || ['Standard']).join(', '));
     setPColors((prod.colors || ['Default']).join(', '));
-    setPImages(prod.images.length ? prod.images : [CATALOG_IMAGES.headphones]);
+    setPImages(prod.images.length ? prod.images : [resolveProductImageByName(prod.name, prod.categoryName)]);
     setProdError(null);
     setShowProdForm(true);
   }
 
   async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
     setUploadingImg(true);
     setProdError(null);
     try {
-      const url = await uploadProductImageFile(file);
-      setPImages((prev) => [...prev, url].slice(0, 8));
+      const remainingSlots = Math.max(0, 8 - pImages.length);
+      const filesToUpload = files.slice(0, remainingSlots);
+      const uploadedUrls: string[] = [];
+      for (const file of filesToUpload) {
+        const url = await uploadProductImageFile(file);
+        uploadedUrls.push(url);
+      }
+      if (uploadedUrls.length > 0) {
+        setPImages((prev) => [...prev, ...uploadedUrls].slice(0, 8));
+      }
     } catch (err) {
       setProdError(err instanceof Error ? err.message : 'Upload failed.');
     } finally {
       setUploadingImg(false);
+      e.target.value = '';
     }
+  }
+
+  function moveSlide(index: number, direction: -1 | 1) {
+    setPImages((prev) => {
+      const target = index + direction;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const [item] = next.splice(index, 1);
+      next.splice(target, 0, item);
+      return next;
+    });
   }
 
   async function handleSaveProduct(e: React.FormEvent) {
@@ -334,17 +366,39 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
   async function handleUpdateSubOrder(subOrder: SellerOrder, nextStatus: OrderStatus) {
     if (!firebaseUser) return;
     const draft = trackingDrafts[subOrder.id] || {
-      courier: subOrder.courier || COURIERS[0],
+      courier: subOrder.courier || getDeliveryOptionMeta(subOrder.deliveryMethod).courierLabel,
       tracking: subOrder.trackingNumber || '',
+      riderName: subOrder.riderName || '',
+      riderPhone: subOrder.riderPhone || '',
     };
+
+    const resolvedTracking =
+      nextStatus === 'shipped' && !draft.tracking.trim()
+        ? generateTrackingRef(draft.courier)
+        : draft.tracking.trim();
 
     const batch = writeBatch(db);
     batch.update(doc(db, 'seller_orders', subOrder.id), {
       status: nextStatus,
       courier: draft.courier.slice(0, 64),
-      trackingNumber: draft.tracking.slice(0, 80),
+      trackingNumber: resolvedTracking.slice(0, 80),
+      riderName: draft.riderName.trim().slice(0, 80),
+      riderPhone: draft.riderPhone.trim().slice(0, 24),
       updatedAt: serverTimestamp(),
     });
+
+    if (nextStatus === 'shipped' && subOrder.status !== 'shipped') {
+      batch.set(doc(db, 'notifications', generateSafeId('notif')), {
+        userId: subOrder.customerId,
+        title: `Parcel Dispatched (#${subOrder.orderNumber})`,
+        message: `Your parcel from ${subOrder.storeName} is on the way via ${draft.courier}${
+          draft.riderName ? ` (Rider: ${draft.riderName}${draft.riderPhone ? ` · ${draft.riderPhone}` : ''})` : ''
+        }. Ref: ${resolvedTracking || 'Assigned'}.`,
+        type: 'order',
+        isRead: false,
+        createdAt: serverTimestamp(),
+      });
+    }
 
     // If marking delivered and commission was pending, release seller net earnings from pending -> available
     if (nextStatus === 'delivered' && subOrder.status !== 'delivered') {
@@ -362,10 +416,24 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
           });
         }
       }
+      batch.set(doc(db, 'notifications', generateSafeId('notif')), {
+        userId: subOrder.customerId,
+        title: `Parcel Delivered (#${subOrder.orderNumber})`,
+        message: `Your parcel from ${subOrder.storeName} has been marked delivered.`,
+        type: 'order',
+        isRead: false,
+        createdAt: serverTimestamp(),
+      });
     }
 
     try {
       await batch.commit();
+      if (resolvedTracking && !draft.tracking.trim()) {
+        setTrackingDrafts((prev) => ({
+          ...prev,
+          [subOrder.id]: { ...draft, tracking: resolvedTracking },
+        }));
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `seller_orders/${subOrder.id}`);
     }
@@ -427,15 +495,15 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
     <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-8 space-y-6">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <div className="text-xs font-semibold text-[#f85606]">
-            Seller Center · Commission {sellerApplication?.commissionRate ?? settings.defaultCommissionPercent}%
+          <div className="text-xs font-semibold text-[#4D694E]">
+            Seller Center · Fixed 10% Platform Commission on Every Sale
           </div>
-          <h1 className="text-2xl font-extrabold text-zinc-900">
+          <h1 className="text-2xl font-extrabold text-[#1E291F]">
             {sellerApplication?.storeName || 'My Store Dashboard'}
           </h1>
         </div>
 
-        <div className="flex flex-wrap gap-1 p-1 bg-stone-200/70 rounded-xl">
+        <div className="flex flex-wrap gap-1 p-1 bg-[#EFE4C6] rounded-xl">
           {(
             [
               { id: 'overview', label: 'Overview', icon: BarChart3 },
@@ -450,7 +518,9 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
               type="button"
               onClick={() => setTab(item.id)}
               className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                tab === item.id ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-600 hover:text-zinc-900'
+                tab === item.id
+                  ? 'bg-[#4D694E] text-[#FFF3D5] shadow-sm'
+                  : 'text-[#354436] hover:text-[#1E291F]'
               }`}
             >
               <item.icon className="w-3.5 h-3.5" />
@@ -469,21 +539,21 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
               { label: 'Pending Balance', val: formatPkr(myBalance?.pendingBalancePkr ?? 0) },
               { label: 'Orders (Pending / Done)', val: `${stats.pendingOrders} / ${stats.completedOrders}` },
             ].map((kpi) => (
-              <div key={kpi.label} className="bg-white border border-stone-200 rounded-2xl p-5">
-                <div className="text-xs text-zinc-500">{kpi.label}</div>
-                <div className="text-xl font-extrabold text-zinc-900 mt-1 tabular-nums">{kpi.val}</div>
+              <div key={kpi.label} className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-5">
+                <div className="text-xs text-[#667567]">{kpi.label}</div>
+                <div className="text-xl font-extrabold text-[#1E291F] mt-1 tabular-nums">{kpi.val}</div>
               </div>
             ))}
           </div>
 
-          <div className="bg-white border border-stone-200 rounded-2xl p-6">
-            <h2 className="text-base font-bold text-zinc-900 mb-4">Recent Seller Suborders</h2>
+          <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6">
+            <h2 className="text-base font-bold text-[#1E291F] mb-4">Recent Seller Suborders</h2>
             {myOrders.length === 0 ? (
-              <p className="text-sm text-zinc-500">No customer orders received yet.</p>
+              <p className="text-sm text-[#667567]">No customer orders received yet.</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm text-left">
-                  <thead className="text-xs text-zinc-500 border-b border-stone-200">
+                  <thead className="text-xs text-[#667567] border-b border-[#E6D9B8]">
                     <tr>
                       <th className="py-2 pr-4">Order</th>
                       <th className="py-2 pr-4">Customer</th>
@@ -493,15 +563,15 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
                       <th className="py-2">Status</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-stone-100 tabular-nums">
+                  <tbody className="divide-y divide-[#EFE4C6] tabular-nums text-[#354436]">
                     {myOrders.slice(0, 6).map((o) => (
                       <tr key={o.id}>
-                        <td className="py-3 pr-4 font-mono text-xs font-semibold">#{o.orderNumber}</td>
+                        <td className="py-3 pr-4 font-mono text-xs font-semibold text-[#1E291F]">#{o.orderNumber}</td>
                         <td className="py-3 pr-4">{o.customerName} · {o.shippingCity}</td>
                         <td className="py-3 pr-4">{formatPkr(o.subtotalPkr)}</td>
-                        <td className="py-3 pr-4 text-zinc-500">-{formatPkr(o.commissionPkr)}</td>
+                        <td className="py-3 pr-4 text-[#667567]">-{formatPkr(o.commissionPkr)}</td>
                         <td className="py-3 pr-4 font-bold text-emerald-700">{formatPkr(o.netEarningsPkr)}</td>
-                        <td className="py-3 capitalize font-semibold">{o.status}</td>
+                        <td className="py-3 capitalize font-semibold text-[#4D694E]">{o.status}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -515,20 +585,20 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
       {tab === 'products' && (
         <div className="space-y-4">
           <div className="flex justify-between items-center">
-            <h2 className="text-lg font-bold text-zinc-900">Your Product Catalog</h2>
+            <h2 className="text-lg font-bold text-[#1E291F]">Your Product Catalog</h2>
             <button
               type="button"
               onClick={openNewProductModal}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#f85606] text-white text-xs font-bold hover:bg-[#e04a00]"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#4D694E] text-[#FFF3D5] text-xs font-bold hover:bg-[#3B523C] transition-colors"
             >
               <Plus className="w-4 h-4" />
               Add Product
             </button>
           </div>
 
-          <div className="bg-white border border-stone-200 rounded-2xl overflow-x-auto">
+          <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl overflow-x-auto">
             <table className="w-full text-sm text-left">
-              <thead className="text-xs text-zinc-500 bg-stone-50 border-b border-stone-200">
+              <thead className="text-xs text-[#667567] bg-[#FFF8E6] border-b border-[#E6D9B8]">
                 <tr>
                   <th className="px-4 py-3">Product</th>
                   <th className="px-4 py-3">SKU</th>
@@ -538,12 +608,12 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-stone-100 tabular-nums">
+              <tbody className="divide-y divide-[#EFE4C6] tabular-nums text-[#354436]">
                 {myProducts.map((p) => (
                   <tr key={p.id}>
-                    <td className="px-4 py-3 font-semibold text-zinc-900">{p.name}</td>
-                    <td className="px-4 py-3 font-mono text-xs text-zinc-500">{p.sku}</td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3 font-semibold text-[#1E291F]">{p.name}</td>
+                    <td className="px-4 py-3 font-mono text-xs text-[#667567]">{p.sku}</td>
+                    <td className="px-4 py-3 font-semibold text-[#4D694E]">
                       {formatPkr(p.discountPricePkr || p.pricePkr)}
                     </td>
                     <td className="px-4 py-3">{p.stock}</td>
@@ -552,7 +622,7 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
                       <button
                         type="button"
                         onClick={() => openEditProductModal(p)}
-                        className="p-1.5 rounded-lg border border-stone-200 text-zinc-700 hover:border-[#f85606]"
+                        className="p-1.5 rounded-lg border border-[#E6D9B8] bg-[#FFF8E6] text-[#354436] hover:border-[#4D694E] hover:text-[#4D694E]"
                         aria-label={`Edit ${p.name}`}
                       >
                         <Edit3 className="w-4 h-4" />
@@ -560,7 +630,7 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
                       <button
                         type="button"
                         onClick={() => void handleDeleteProduct(p.id)}
-                        className="p-1.5 rounded-lg border border-stone-200 text-red-600 hover:bg-red-50"
+                        className="p-1.5 rounded-lg border border-[#E6D9B8] bg-[#FFF8E6] text-red-600 hover:bg-red-50"
                         aria-label={`Delete ${p.name}`}
                       >
                         <Trash2 className="w-4 h-4" />
@@ -575,45 +645,45 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
       )}
 
       {showProdForm && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[#1E291F]/55 flex items-center justify-center p-4">
           <form
             onSubmit={handleSaveProduct}
-            className="bg-white border border-stone-200 rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4"
+            className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4"
           >
-            <h3 className="text-lg font-bold text-zinc-900">
+            <h3 className="text-lg font-bold text-[#1E291F]">
               {editingProd ? 'Edit Product' : 'Add New Product'}
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Product Name</label>
+                <label className="block text-xs font-semibold text-[#354436] mb-1">Product Name</label>
                 <input
                   type="text"
                   required
                   value={pName}
                   onChange={(e) => setPName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm"
+                  className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm focus:outline-none focus:border-[#4D694E]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">SKU</label>
+                <label className="block text-xs font-semibold text-[#354436] mb-1">SKU</label>
                 <input
                   type="text"
                   required
                   value={pSku}
                   onChange={(e) => setPSku(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm font-mono"
+                  className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm font-mono focus:outline-none focus:border-[#4D694E]"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Category</label>
+                <label className="block text-xs font-semibold text-[#354436] mb-1">Category</label>
                 <select
                   value={pCategoryId}
                   onChange={(e) => setPCategoryId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-sm"
+                  className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm focus:outline-none focus:border-[#4D694E]"
                 >
                   {categories.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -623,116 +693,214 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Brand</label>
+                <label className="block text-xs font-semibold text-[#354436] mb-1">Brand</label>
                 <input
                   type="text"
                   required
                   value={pBrand}
                   onChange={(e) => setPBrand(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm"
+                  className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm focus:outline-none focus:border-[#4D694E]"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Price (PKR)</label>
+                <label className="block text-xs font-semibold text-[#354436] mb-1">Price (PKR)</label>
                 <input
                   type="number"
                   required
                   min={1}
                   value={pPrice}
                   onChange={(e) => setPPrice(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm tabular-nums"
+                  className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm tabular-nums focus:outline-none focus:border-[#4D694E]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Discount Price</label>
+                <label className="block text-xs font-semibold text-[#354436] mb-1">Discount Price</label>
                 <input
                   type="number"
                   min={0}
                   value={pDiscount}
                   onChange={(e) => setPDiscount(e.target.value)}
                   placeholder="Optional"
-                  className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm tabular-nums"
+                  className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] placeholder:text-[#8B988C] text-sm tabular-nums focus:outline-none focus:border-[#4D694E]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Stock Qty</label>
+                <label className="block text-xs font-semibold text-[#354436] mb-1">Stock Qty</label>
                 <input
                   type="number"
                   required
                   min={0}
                   value={pStock}
                   onChange={(e) => setPStock(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm tabular-nums"
+                  className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm tabular-nums focus:outline-none focus:border-[#4D694E]"
                 />
               </div>
             </div>
 
+            {Number(pPrice) > 0 && (() => {
+              const effectiveUnitPrice =
+                Number(pDiscount) > 0 && Number(pDiscount) < Number(pPrice)
+                  ? Number(pDiscount)
+                  : Number(pPrice);
+              const commissionFee = Math.round((effectiveUnitPrice * 10) / 100);
+              const sellerNet = effectiveUnitPrice - commissionFee;
+              return (
+                <div className="p-3 rounded-xl bg-[#EEF3EE] border border-[#C5D5C6] flex flex-wrap items-center justify-between gap-2 text-xs text-[#263627] tabular-nums">
+                  <span>
+                    Sale Price: <strong className="font-bold">{formatPkr(effectiveUnitPrice)}</strong>
+                  </span>
+                  <span>
+                    Zenvora Commission (10%): <strong className="font-bold">-{formatPkr(commissionFee)}</strong>
+                  </span>
+                  <span>
+                    Your Net Earnings (90%): <strong className="font-extrabold text-[#4D694E]">{formatPkr(sellerNet)}</strong>
+                  </span>
+                </div>
+              );
+            })()}
+
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Sizes (comma-separated)</label>
+                <label className="block text-xs font-semibold text-[#354436] mb-1">Sizes (comma-separated)</label>
                 <input
                   type="text"
                   value={pSizes}
                   onChange={(e) => setPSizes(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm"
+                  className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm focus:outline-none focus:border-[#4D694E]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Colors (comma-separated)</label>
+                <label className="block text-xs font-semibold text-[#354436] mb-1">Colors (comma-separated)</label>
                 <input
                   type="text"
                   value={pColors}
                   onChange={(e) => setPColors(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm"
+                  className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm focus:outline-none focus:border-[#4D694E]"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Description</label>
+              <label className="block text-xs font-semibold text-[#354436] mb-1">Description</label>
               <textarea
                 rows={3}
                 required
                 minLength={10}
                 value={pDesc}
                 onChange={(e) => setPDesc(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm"
+                className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm focus:outline-none focus:border-[#4D694E]"
               />
             </div>
 
-            <div className="space-y-2">
-              <label className="block text-xs font-semibold text-zinc-700">
-                Product Images ({pImages.length}/8)
-              </label>
-              <div className="flex flex-wrap gap-2">
-                {pImages.map((img, i) => (
-                  <div key={i} className="relative w-16 h-16 rounded-lg overflow-hidden border border-stone-200">
-                    <img src={img} alt="Product" className="w-full h-full object-cover" />
-                    <button
-                      type="button"
-                      onClick={() => setPImages((prev) => prev.filter((_, idx) => idx !== i))}
-                      className="absolute top-0.5 right-0.5 bg-black/70 text-white text-[10px] px-1 rounded"
-                    >
-                      x
-                    </button>
-                  </div>
-                ))}
+            <div className="space-y-3 p-4 rounded-xl bg-[#FFF8E6] border border-[#E6D9B8]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#354436]">
+                  <Images className="w-4 h-4 text-[#4D694E]" />
+                  Product Slide Pictures ({pImages.length}/8)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const catName = categories.find((c) => c.id === pCategoryId)?.name || '';
+                    const autoImg = resolveProductImageByName(pName || catName, catName);
+                    if (autoImg) {
+                      setPImages((prev) =>
+                        prev.includes(autoImg) ? prev : [...prev, autoImg].slice(0, 8)
+                      );
+                    }
+                  }}
+                  className="text-[11px] font-semibold text-[#4D694E] hover:underline"
+                >
+                  + Auto-add matching studio photo
+                </button>
               </div>
-              <div className="flex flex-wrap gap-2 items-center">
-                <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-stone-300 text-xs font-semibold cursor-pointer hover:border-[#f85606]">
+              <p className="text-[11px] text-[#667567]">
+                Upload multiple photos to display as interactive slides on the marketplace cards and product page.
+              </p>
+
+              {pImages.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start pt-1">
+                  <div className="sm:col-span-5">
+                    <div className="text-[11px] font-semibold text-[#475648] mb-1.5">
+                      Live Slides Preview
+                    </div>
+                    <div className="aspect-[4/3] rounded-xl overflow-hidden border border-[#D6C79E] bg-[#FFFDF7]">
+                      <ProductImageSlides
+                        images={pImages}
+                        alt={pName || 'Product Slide Preview'}
+                        variant="card"
+                        autoPlay
+                      />
+                    </div>
+                  </div>
+
+                  <div className="sm:col-span-7 flex flex-wrap gap-2.5">
+                    {pImages.map((img, i) => (
+                      <div
+                        key={`${img}-${i}`}
+                        className="relative w-20 rounded-lg overflow-hidden border border-[#D6C79E] bg-[#FFFDF7]"
+                      >
+                        <div className="aspect-square relative">
+                          <img src={img} alt={`Slide ${i + 1}`} className="w-full h-full object-cover" />
+                          <span className="absolute top-0.5 left-0.5 px-1 py-0.5 rounded bg-[#1E291F]/80 text-[#FFF3D5] text-[9px] font-semibold">
+                            {i === 0 ? 'Slide 1' : `#${i + 1}`}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setPImages((prev) => prev.filter((_, idx) => idx !== i))}
+                            aria-label={`Remove slide ${i + 1}`}
+                            className="absolute top-0.5 right-0.5 bg-red-600/90 text-white text-[10px] w-4 h-4 rounded flex items-center justify-center hover:bg-red-700"
+                          >
+                            ×
+                          </button>
+                        </div>
+                        <div className="flex items-center justify-between px-1 py-1 bg-[#FFF8E6] border-t border-[#E6D9B8]">
+                          <button
+                            type="button"
+                            disabled={i === 0}
+                            onClick={() => moveSlide(i, -1)}
+                            aria-label="Move slide left"
+                            className="p-0.5 text-[#354436] hover:text-[#4D694E] disabled:opacity-30"
+                          >
+                            <ArrowLeft className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={i === pImages.length - 1}
+                            onClick={() => moveSlide(i, 1)}
+                            aria-label="Move slide right"
+                            className="p-0.5 text-[#354436] hover:text-[#4D694E] disabled:opacity-30"
+                          >
+                            <ArrowRight className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2 items-center pt-1">
+                <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#4D694E] bg-[#4D694E] text-xs font-semibold text-[#FFF3D5] cursor-pointer hover:bg-[#3B523C] transition-colors">
                   <Upload className="w-3.5 h-3.5" />
-                  {uploadingImg ? 'Uploading...' : 'Upload File'}
-                  <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={handleImageUpload} />
+                  {uploadingImg ? 'Uploading Slides...' : 'Upload Slide Photos (Multiple)'}
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={handleImageUpload}
+                  />
                 </label>
                 <input
                   type="url"
                   value={newImgUrl}
                   onChange={(e) => setNewImgUrl(e.target.value)}
                   placeholder="Or paste HTTPS image URL..."
-                  className="flex-1 min-w-[180px] px-3 py-2 rounded-lg border border-stone-300 text-xs"
+                  className="flex-1 min-w-[180px] px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-[#1E291F] placeholder:text-[#8B988C] text-xs focus:outline-none focus:border-[#4D694E]"
                 />
                 <button
                   type="button"
@@ -742,7 +910,7 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
                       setNewImgUrl('');
                     }
                   }}
-                  className="px-3 py-2 rounded-lg bg-stone-200 text-xs font-semibold"
+                  className="px-3 py-2 rounded-lg bg-[#EFE4C6] text-[#1E291F] text-xs font-semibold hover:bg-[#E6D9B8]"
                 >
                   Add URL
                 </button>
@@ -755,14 +923,14 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
               <button
                 type="button"
                 onClick={() => setShowProdForm(false)}
-                className="px-4 py-2 rounded-lg border border-stone-300 text-xs font-semibold"
+                className="px-4 py-2 rounded-lg border border-[#D6C79E] text-xs font-semibold text-[#354436] hover:border-[#4D694E]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingProd}
-                className="px-5 py-2 rounded-lg bg-[#f85606] text-white text-xs font-bold"
+                className="px-5 py-2 rounded-lg bg-[#4D694E] text-[#FFF3D5] text-xs font-bold hover:bg-[#3B523C] transition-colors"
               >
                 {savingProd ? 'Saving...' : 'Save Product'}
               </button>
@@ -774,28 +942,46 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
       {tab === 'orders' && (
         <div className="space-y-4">
           {myOrders.length === 0 ? (
-            <div className="bg-white border border-stone-200 rounded-2xl p-10 text-center text-sm text-zinc-500">
+            <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-10 text-center text-sm text-[#667567]">
               No seller orders assigned to your store yet.
             </div>
           ) : (
             myOrders.map((sub) => {
+              const deliveryMeta = getDeliveryOptionMeta(sub.deliveryMethod);
               const draft = trackingDrafts[sub.id] || {
-                courier: sub.courier || COURIERS[0],
+                courier: sub.courier || deliveryMeta.courierLabel,
                 tracking: sub.trackingNumber || '',
+                riderName: sub.riderName || '',
+                riderPhone: sub.riderPhone || '',
               };
               return (
-                <div key={sub.id} className="bg-white border border-stone-200 rounded-2xl p-6 space-y-4">
+                <div key={sub.id} className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <div className="text-sm font-bold font-mono text-zinc-900">
-                        Suborder #{sub.orderNumber}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-bold font-mono text-[#1E291F]">
+                          Suborder #{sub.orderNumber}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-[#EEF3EE] border border-[#C5D5C6] text-[11px] font-semibold text-[#263627]">
+                          {deliveryMeta.courierLabel}
+                          {typeof sub.deliveryFeePkr === 'number'
+                            ? ` · Fee: ${sub.deliveryFeePkr === 0 ? 'Free' : formatPkr(sub.deliveryFeePkr)}`
+                            : ''}
+                        </span>
+                        {sub.deliveryPin && (
+                          <span className="px-2 py-0.5 rounded bg-[#FFF8E6] border border-[#D6C79E] text-[11px] font-mono font-bold text-[#1E291F]">
+                            PIN: {sub.deliveryPin}
+                          </span>
+                        )}
                       </div>
-                      <div className="text-xs text-zinc-500">
-                        {formatTimestamp(sub.createdAt)} · Ship to: {sub.customerName} ({sub.shippingCity}) · {sub.shippingAddress}
+                      <div className="text-xs text-[#667567] mt-1">
+                        {formatTimestamp(sub.createdAt)} · Deliver to: {sub.customerName}
+                        {sub.customerPhone ? ` (${sub.customerPhone})` : ''} · {sub.shippingAddress},{' '}
+                        {sub.shippingCity}
                       </div>
                     </div>
                     <div className="text-right tabular-nums">
-                      <div className="text-sm font-bold text-zinc-900">
+                      <div className="text-sm font-bold text-[#1E291F]">
                         Gross: {formatPkr(sub.subtotalPkr)}
                       </div>
                       <div className="text-xs text-emerald-700 font-semibold">
@@ -804,47 +990,88 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
                     </div>
                   </div>
 
-                  <div className="bg-stone-50 rounded-xl p-3 space-y-1 text-xs text-zinc-700">
+                  <div className="bg-[#FFF8E6] border border-[#E6D9B8] rounded-xl p-3 space-y-1 text-xs text-[#354436]">
                     {sub.items.map((item, i) => (
                       <div key={i} className="flex justify-between">
                         <span>
                           {item.quantity}x {item.productName} ({item.variantLabel})
                         </span>
-                        <span className="font-semibold tabular-nums">{formatPkr(item.lineTotalPkr)}</span>
+                        <span className="font-semibold tabular-nums text-[#1E291F]">{formatPkr(item.lineTotalPkr)}</span>
                       </div>
                     ))}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-stone-100">
-                    <select
-                      value={draft.courier}
-                      onChange={(e) =>
-                        setTrackingDrafts((prev) => ({
-                          ...prev,
-                          [sub.id]: { ...draft, courier: e.target.value },
-                        }))
-                      }
-                      className="px-3 py-2 rounded-lg border border-stone-300 bg-white text-xs"
-                    >
-                      {COURIERS.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="text"
-                      value={draft.tracking}
-                      onChange={(e) =>
-                        setTrackingDrafts((prev) => ({
-                          ...prev,
-                          [sub.id]: { ...draft, tracking: e.target.value },
-                        }))
-                      }
-                      placeholder="Tracking number"
-                      className="px-3 py-2 rounded-lg border border-stone-300 text-xs font-mono"
-                    />
-                    <div className="flex flex-wrap gap-2 ml-auto">
+                  <div className="p-3.5 rounded-xl bg-[#FFF8E6]/60 border border-[#E6D9B8] space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1E291F]">
+                        <Truck className="w-3.5 h-3.5 text-[#4D694E]" />
+                        <span>Rider & Parcel Dispatch (Bykea / InDrive / Yango / Courier)</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setDispatchSlipOrder(sub)}
+                        className="px-3 py-1 rounded-lg border border-[#4D694E] bg-[#EEF3EE] text-[#263627] text-xs font-bold hover:bg-[#4D694E] hover:text-[#FFF3D5] transition-colors"
+                      >
+                        Parcel Slip & Copy Rider Info
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                      <select
+                        value={draft.courier}
+                        onChange={(e) =>
+                          setTrackingDrafts((prev) => ({
+                            ...prev,
+                            [sub.id]: { ...draft, courier: e.target.value },
+                          }))
+                        }
+                        className="px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-[#1E291F] text-xs focus:outline-none focus:border-[#4D694E]"
+                      >
+                        {DISPATCH_COURIERS.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        value={draft.tracking}
+                        onChange={(e) =>
+                          setTrackingDrafts((prev) => ({
+                            ...prev,
+                            [sub.id]: { ...draft, tracking: e.target.value },
+                          }))
+                        }
+                        placeholder="Ride / Tracking Ref"
+                        className="px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-[#1E291F] placeholder:text-[#8B988C] text-xs font-mono focus:outline-none focus:border-[#4D694E]"
+                      />
+                      <input
+                        type="text"
+                        value={draft.riderName}
+                        onChange={(e) =>
+                          setTrackingDrafts((prev) => ({
+                            ...prev,
+                            [sub.id]: { ...draft, riderName: e.target.value },
+                          }))
+                        }
+                        placeholder="Rider Name (optional)"
+                        className="px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-[#1E291F] placeholder:text-[#8B988C] text-xs focus:outline-none focus:border-[#4D694E]"
+                      />
+                      <input
+                        type="tel"
+                        value={draft.riderPhone}
+                        onChange={(e) =>
+                          setTrackingDrafts((prev) => ({
+                            ...prev,
+                            [sub.id]: { ...draft, riderPhone: e.target.value },
+                          }))
+                        }
+                        placeholder="Rider Phone (03xx-xxxxxxx)"
+                        className="px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-[#1E291F] placeholder:text-[#8B988C] text-xs font-mono focus:outline-none focus:border-[#4D694E]"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap gap-2 justify-end pt-1">
                       {(['confirmed', 'processing', 'shipped', 'delivered'] as const).map((st) => (
                         <button
                           key={st}
@@ -853,11 +1080,11 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
                           onClick={() => void handleUpdateSubOrder(sub, st)}
                           className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize border transition-colors ${
                             sub.status === st
-                              ? 'bg-[#f85606] text-white border-[#f85606]'
-                              : 'border-stone-300 text-zinc-700 hover:border-[#f85606]'
+                              ? 'bg-[#4D694E] text-[#FFF3D5] border-[#4D694E]'
+                              : 'border-[#D6C79E] bg-[#FFFDF7] text-[#354436] hover:border-[#4D694E] hover:text-[#4D694E]'
                           }`}
                         >
-                          {st}
+                          {st === 'shipped' ? 'Dispatch Parcel (In Transit)' : st}
                         </button>
                       ))}
                     </div>
@@ -875,12 +1102,12 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
             {[
               { label: 'Available for Payout', val: formatPkr(myBalance?.availableBalancePkr ?? 0) },
               { label: 'Pending Delivery Settlement', val: formatPkr(myBalance?.pendingBalancePkr ?? 0) },
-              { label: 'Total Net Earned', val: formatPkr(myBalance?.totalEarnedPkr ?? 0) },
-              { label: 'Commission Paid', val: formatPkr(myBalance?.totalCommissionPaidPkr ?? 0) },
+              { label: 'Total Net Earned (90%)', val: formatPkr(myBalance?.totalEarnedPkr ?? 0) },
+              { label: 'Commission Paid (10%)', val: formatPkr(myBalance?.totalCommissionPaidPkr ?? 0) },
             ].map((k) => (
-              <div key={k.label} className="bg-white border border-stone-200 rounded-2xl p-5">
-                <div className="text-xs text-zinc-500">{k.label}</div>
-                <div className="text-xl font-extrabold text-zinc-900 mt-1 tabular-nums">{k.val}</div>
+              <div key={k.label} className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-5">
+                <div className="text-xs text-[#667567]">{k.label}</div>
+                <div className="text-xl font-extrabold text-[#1E291F] mt-1 tabular-nums">{k.val}</div>
               </div>
             ))}
           </div>
@@ -888,26 +1115,26 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <form
               onSubmit={handlePayoutRequest}
-              className="lg:col-span-5 bg-white border border-stone-200 rounded-2xl p-6 space-y-4 h-fit"
+              className="lg:col-span-5 bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 space-y-4 h-fit"
             >
-              <h2 className="text-base font-bold text-zinc-900">Request Payout</h2>
+              <h2 className="text-base font-bold text-[#1E291F]">Request Payout</h2>
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Amount (PKR)</label>
+                <label className="block text-xs font-semibold text-[#354436] mb-1">Amount (PKR)</label>
                 <input
                   type="number"
                   required
                   min={100}
                   value={payoutAmount}
                   onChange={(e) => setPayoutAmount(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm tabular-nums"
+                  className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm tabular-nums focus:outline-none focus:border-[#4D694E]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Method</label>
+                <label className="block text-xs font-semibold text-[#354436] mb-1">Method</label>
                 <select
                   value={payoutMethod}
                   onChange={(e) => setPayoutMethod(e.target.value as typeof payoutMethod)}
-                  className="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-sm"
+                  className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm focus:outline-none focus:border-[#4D694E]"
                 >
                   <option value="jazzcash">JazzCash</option>
                   <option value="easypaisa">Easypaisa</option>
@@ -915,53 +1142,53 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Account Title</label>
+                <label className="block text-xs font-semibold text-[#354436] mb-1">Account Title</label>
                 <input
                   type="text"
                   required
                   value={payoutTitle}
                   onChange={(e) => setPayoutTitle(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm"
+                  className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm focus:outline-none focus:border-[#4D694E]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Account / Wallet Number</label>
+                <label className="block text-xs font-semibold text-[#354436] mb-1">Account / Wallet Number</label>
                 <input
                   type="text"
                   required
                   value={payoutNumber}
                   onChange={(e) => setPayoutNumber(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm font-mono"
+                  className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm font-mono focus:outline-none focus:border-[#4D694E]"
                 />
               </div>
-              {payoutMsg && <p className="text-xs text-[#f85606] font-medium">{payoutMsg}</p>}
+              {payoutMsg && <p className="text-xs text-[#4D694E] font-medium">{payoutMsg}</p>}
               <button
                 type="submit"
-                className="w-full py-2.5 rounded-xl bg-[#f85606] text-white text-sm font-bold"
+                className="w-full py-2.5 rounded-xl bg-[#4D694E] text-[#FFF3D5] text-sm font-bold hover:bg-[#3B523C] transition-colors"
               >
                 Submit Payout Request
               </button>
             </form>
 
-            <div className="lg:col-span-7 bg-white border border-stone-200 rounded-2xl p-6 space-y-4">
-              <h2 className="text-base font-bold text-zinc-900">Payout & Ledger History</h2>
+            <div className="lg:col-span-7 bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 space-y-4">
+              <h2 className="text-base font-bold text-[#1E291F]">Payout & Ledger History</h2>
               <div className="space-y-2 max-h-60 overflow-y-auto">
                 {myPayouts.map((p) => (
-                  <div key={p.id} className="p-3 rounded-xl bg-stone-50 border border-stone-200 flex justify-between text-xs">
+                  <div key={p.id} className="p-3 rounded-xl bg-[#FFF8E6] border border-[#E6D9B8] flex justify-between text-xs">
                     <div>
-                      <div className="font-bold text-zinc-900">{formatPkr(p.amountPkr)} via {p.method}</div>
-                      <div className="text-zinc-500">{p.accountTitle} · {p.accountNumber}</div>
+                      <div className="font-bold text-[#1E291F]">{formatPkr(p.amountPkr)} via {p.method}</div>
+                      <div className="text-[#667567]">{p.accountTitle} · {p.accountNumber}</div>
                     </div>
-                    <span className="font-bold capitalize text-[#f85606]">{p.status}</span>
+                    <span className="font-bold capitalize text-[#4D694E]">{p.status}</span>
                   </div>
                 ))}
               </div>
-              <div className="pt-3 border-t border-stone-200">
-                <h3 className="text-xs font-bold text-zinc-700 mb-2">Immutable Financial Ledger</h3>
+              <div className="pt-3 border-t border-[#E6D9B8]">
+                <h3 className="text-xs font-bold text-[#354436] mb-2">Immutable Financial Ledger</h3>
                 <div className="space-y-1.5 max-h-64 overflow-y-auto text-xs tabular-nums">
                   {myTransactions.map((t) => (
-                    <div key={t.id} className="flex justify-between py-1.5 border-b border-stone-100">
-                      <span className="text-zinc-700">{t.note}</span>
+                    <div key={t.id} className="flex justify-between py-1.5 border-b border-[#EFE4C6]">
+                      <span className="text-[#354436]">{t.note}</span>
                       <span className={t.type === 'sale_credit' ? 'text-emerald-700 font-semibold' : 'text-red-600 font-semibold'}>
                         {t.type === 'sale_credit' ? '+' : '-'}{formatPkr(t.amountPkr)}
                       </span>
@@ -975,42 +1202,52 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
       )}
 
       {tab === 'store' && (
-        <form onSubmit={handleSaveStoreBranding} className="max-w-2xl bg-white border border-stone-200 rounded-2xl p-6 space-y-4">
-          <h2 className="text-base font-bold text-zinc-900">Storefront Branding</h2>
+        <form onSubmit={handleSaveStoreBranding} className="max-w-2xl bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 space-y-4">
+          <h2 className="text-base font-bold text-[#1E291F]">Storefront Branding</h2>
           <div>
-            <label className="block text-xs font-semibold text-zinc-700 mb-1">Store Display Name</label>
+            <label className="block text-xs font-semibold text-[#354436] mb-1">Store Display Name</label>
             <input
               type="text"
               required
               value={sName}
               onChange={(e) => setSName(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm"
+              className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm focus:outline-none focus:border-[#4D694E]"
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-zinc-700 mb-1">City</label>
+            <label className="block text-xs font-semibold text-[#354436] mb-1">City</label>
             <input
               type="text"
               value={sCity}
               onChange={(e) => setSCity(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm"
+              className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm focus:outline-none focus:border-[#4D694E]"
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-zinc-700 mb-1">Store Description</label>
+            <label className="block text-xs font-semibold text-[#354436] mb-1">Store Description</label>
             <textarea
               rows={3}
               required
               value={sDesc}
               onChange={(e) => setSDesc(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm"
+              className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm focus:outline-none focus:border-[#4D694E]"
             />
           </div>
-          {storeSavedMsg && <p className="text-xs text-emerald-700 font-medium">{storeSavedMsg}</p>}
-          <button type="submit" className="px-5 py-2.5 rounded-xl bg-[#f85606] text-white text-xs font-bold">
+          {storeSavedMsg && <p className="text-xs text-[#4D694E] font-medium">{storeSavedMsg}</p>}
+          <button
+            type="submit"
+            className="px-5 py-2.5 rounded-xl bg-[#4D694E] text-[#FFF3D5] text-xs font-bold hover:bg-[#3B523C] transition-colors"
+          >
             Update Storefront
           </button>
         </form>
+      )}
+
+      {dispatchSlipOrder && (
+        <ParcelDispatchModal
+          subOrder={dispatchSlipOrder}
+          onClose={() => setDispatchSlipOrder(null)}
+        />
       )}
     </div>
   );

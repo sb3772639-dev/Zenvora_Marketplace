@@ -29,16 +29,16 @@ export function SellerRegisterView({ onNavigate, onOpenAuth }: SellerRegisterVie
   if (!firebaseUser) {
     return (
       <div className="max-w-xl mx-auto px-4 py-16 text-center">
-        <div className="bg-white border border-stone-200 rounded-2xl p-8 space-y-4">
-          <Store className="w-10 h-10 text-[#f85606] mx-auto" />
-          <h1 className="text-xl font-bold text-zinc-900">Sign in to open your Zenvora Store</h1>
-          <p className="text-sm text-zinc-600">
+        <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-8 space-y-4">
+          <Store className="w-10 h-10 text-[#4D694E] mx-auto" />
+          <h1 className="text-xl font-bold text-[#1E291F]">Sign in to open your Zenvora Store</h1>
+          <p className="text-sm text-[#475648]">
             Verify your identity first, then submit your store details and verification documents.
           </p>
           <button
             type="button"
             onClick={onOpenAuth}
-            className="px-6 py-3 rounded-xl bg-[#f85606] text-white text-sm font-bold"
+            className="px-6 py-3 rounded-xl bg-[#4D694E] text-[#FFF3D5] text-sm font-bold hover:bg-[#3B523C] transition-colors"
           >
             Sign In / Register
           </button>
@@ -50,22 +50,22 @@ export function SellerRegisterView({ onNavigate, onOpenAuth }: SellerRegisterVie
   if (sellerApplication) {
     return (
       <div className="max-w-2xl mx-auto px-4 py-12">
-        <div className="bg-white border border-stone-200 rounded-2xl p-8 space-y-5">
+        <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-8 space-y-5">
           {sellerApplication.status === 'approved' ? (
             <>
               <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-700 flex items-center justify-center">
                 <CheckCircle2 className="w-6 h-6" />
               </div>
-              <h1 className="text-2xl font-extrabold text-zinc-900">
+              <h1 className="text-2xl font-extrabold text-[#1E291F]">
                 Store Approved: {sellerApplication.storeName}
               </h1>
-              <p className="text-sm text-zinc-600">
+              <p className="text-sm text-[#475648]">
                 Your merchant account is active with a {sellerApplication.commissionRate}% platform commission rate.
               </p>
               <button
                 type="button"
                 onClick={() => onNavigate('seller-dashboard')}
-                className="px-6 py-3 rounded-xl bg-[#f85606] text-white text-sm font-bold hover:bg-[#e04a00]"
+                className="px-6 py-3 rounded-xl bg-[#4D694E] text-[#FFF3D5] text-sm font-bold hover:bg-[#3B523C] transition-colors"
               >
                 Open Seller Dashboard
               </button>
@@ -75,8 +75,8 @@ export function SellerRegisterView({ onNavigate, onOpenAuth }: SellerRegisterVie
               <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-700 flex items-center justify-center">
                 <Clock className="w-6 h-6" />
               </div>
-              <h1 className="text-2xl font-extrabold text-zinc-900">Application Under Review</h1>
-              <p className="text-sm text-zinc-600">
+              <h1 className="text-2xl font-extrabold text-[#1E291F]">Application Under Review</h1>
+              <p className="text-sm text-[#475648]">
                 Your seller registration for <strong>{sellerApplication.storeName}</strong> is pending administrator approval.
               </p>
             </>
@@ -85,10 +85,10 @@ export function SellerRegisterView({ onNavigate, onOpenAuth }: SellerRegisterVie
               <div className="w-12 h-12 rounded-full bg-red-50 text-red-700 flex items-center justify-center">
                 <ShieldAlert className="w-6 h-6" />
               </div>
-              <h1 className="text-2xl font-extrabold text-zinc-900">
+              <h1 className="text-2xl font-extrabold text-[#1E291F]">
                 Seller Status: {sellerApplication.status}
               </h1>
-              <p className="text-sm text-zinc-600">
+              <p className="text-sm text-[#475648]">
                 Please contact marketplace support at {settings.supportEmail} regarding your store application.
               </p>
             </>
@@ -127,7 +127,7 @@ export function SellerRegisterView({ onNavigate, onOpenAuth }: SellerRegisterVie
         businessAddress: businessAddress.trim().slice(0, 300),
         verificationDocRef: verificationDocRef.trim().slice(0, 240),
         status: 'pending',
-        commissionRate: settings.defaultCommissionPercent,
+        commissionRate: 10,
         createdAt: now,
         updatedAt: now,
       });
@@ -163,11 +163,11 @@ export function SellerRegisterView({ onNavigate, onOpenAuth }: SellerRegisterVie
 
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 py-10">
-      <div className="bg-white border border-stone-200 rounded-2xl p-6 sm:p-8 space-y-6">
+      <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 sm:p-8 space-y-6">
         <div>
-          <div className="text-xs font-semibold text-[#f85606] mb-1">Zenvora Seller Center</div>
-          <h1 className="text-2xl font-extrabold text-zinc-900">Apply to Become a Seller</h1>
-          <p className="text-sm text-zinc-600 mt-1">
+          <div className="text-xs font-semibold text-[#4D694E] mb-1">Zenvora Seller Center</div>
+          <h1 className="text-2xl font-extrabold text-[#1E291F]">Apply to Become a Seller</h1>
+          <p className="text-sm text-[#475648] mt-1">
             Sell nationwide across Pakistan with automated 10% commission tracking and multi-vendor order splitting.
           </p>
         </div>
@@ -175,31 +175,31 @@ export function SellerRegisterView({ onNavigate, onOpenAuth }: SellerRegisterVie
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Applicant Full Name</label>
+              <label className="block text-xs font-semibold text-[#354436] mb-1">Applicant Full Name</label>
               <input
                 type="text"
                 required
                 minLength={2}
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-lg border border-stone-300 text-sm"
+                className="w-full px-3.5 py-2.5 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm focus:outline-none focus:border-[#4D694E]"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Business Email</label>
+              <label className="block text-xs font-semibold text-[#354436] mb-1">Business Email</label>
               <input
                 type="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-lg border border-stone-300 text-sm"
+                className="w-full px-3.5 py-2.5 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm focus:outline-none focus:border-[#4D694E]"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Phone Number</label>
+              <label className="block text-xs font-semibold text-[#354436] mb-1">Phone Number</label>
               <input
                 type="tel"
                 required
@@ -207,11 +207,11 @@ export function SellerRegisterView({ onNavigate, onOpenAuth }: SellerRegisterVie
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="0300-1234567"
-                className="w-full px-3.5 py-2.5 rounded-lg border border-stone-300 text-sm"
+                className="w-full px-3.5 py-2.5 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] placeholder:text-[#8B988C] text-sm focus:outline-none focus:border-[#4D694E]"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Store Name</label>
+              <label className="block text-xs font-semibold text-[#354436] mb-1">Store Name</label>
               <input
                 type="text"
                 required
@@ -219,13 +219,13 @@ export function SellerRegisterView({ onNavigate, onOpenAuth }: SellerRegisterVie
                 value={storeName}
                 onChange={(e) => setStoreName(e.target.value)}
                 placeholder="e.g. Indus Tech Hub"
-                className="w-full px-3.5 py-2.5 rounded-lg border border-stone-300 text-sm"
+                className="w-full px-3.5 py-2.5 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] placeholder:text-[#8B988C] text-sm focus:outline-none focus:border-[#4D694E]"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-zinc-700 mb-1">Store Description</label>
+            <label className="block text-xs font-semibold text-[#354436] mb-1">Store Description</label>
             <textarea
               rows={3}
               required
@@ -233,12 +233,12 @@ export function SellerRegisterView({ onNavigate, onOpenAuth }: SellerRegisterVie
               value={storeDescription}
               onChange={(e) => setStoreDescription(e.target.value)}
               placeholder="Describe the products your business offers..."
-              className="w-full px-3.5 py-2 rounded-lg border border-stone-300 text-sm"
+              className="w-full px-3.5 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] placeholder:text-[#8B988C] text-sm focus:outline-none focus:border-[#4D694E]"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-zinc-700 mb-1">Business Warehouse / Pickup Address</label>
+            <label className="block text-xs font-semibold text-[#354436] mb-1">Business Warehouse / Pickup Address</label>
             <input
               type="text"
               required
@@ -246,12 +246,12 @@ export function SellerRegisterView({ onNavigate, onOpenAuth }: SellerRegisterVie
               value={businessAddress}
               onChange={(e) => setBusinessAddress(e.target.value)}
               placeholder="Shop / Plaza / Street / City"
-              className="w-full px-3.5 py-2.5 rounded-lg border border-stone-300 text-sm"
+              className="w-full px-3.5 py-2.5 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] placeholder:text-[#8B988C] text-sm focus:outline-none focus:border-[#4D694E]"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-zinc-700 mb-1">
+            <label className="block text-xs font-semibold text-[#354436] mb-1">
               Verification Document Reference (CNIC / NTN / Business Registration ID)
             </label>
             <input
@@ -261,7 +261,7 @@ export function SellerRegisterView({ onNavigate, onOpenAuth }: SellerRegisterVie
               value={verificationDocRef}
               onChange={(e) => setVerificationDocRef(e.target.value)}
               placeholder="CNIC or NTN reference number for admin verification"
-              className="w-full px-3.5 py-2.5 rounded-lg border border-stone-300 text-sm font-mono"
+              className="w-full px-3.5 py-2.5 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] placeholder:text-[#8B988C] text-sm font-mono focus:outline-none focus:border-[#4D694E]"
             />
           </div>
 
@@ -270,7 +270,7 @@ export function SellerRegisterView({ onNavigate, onOpenAuth }: SellerRegisterVie
           <button
             type="submit"
             disabled={submitting}
-            className="px-6 py-3 rounded-xl bg-[#f85606] text-white text-sm font-bold hover:bg-[#e04a00] disabled:opacity-60"
+            className="px-6 py-3 rounded-xl bg-[#4D694E] text-[#FFF3D5] text-sm font-bold hover:bg-[#3B523C] disabled:opacity-60 transition-colors"
           >
             {submitting ? 'Submitting Application...' : 'Submit Seller Application'}
           </button>

@@ -6,6 +6,7 @@ import satchelImg from './images/product_leather_satchel_1795626284968.jpg';
 import kettleImg from './images/product_home_kettle_1795626285350.jpg';
 import serumImg from './images/product_skincare_serum_1795626285914.jpg';
 import keyboardImg from './images/product_mechanical_keyboard_1795626286232.jpg';
+import folioImg from './images/product_leather_folio_1795676085240.jpg';
 
 export const CATALOG_IMAGES = {
   hero: heroBanner,
@@ -16,4 +17,36 @@ export const CATALOG_IMAGES = {
   kettle: kettleImg,
   serum: serumImg,
   keyboard: keyboardImg,
+  folio: folioImg,
 } as const;
+
+export function resolveProductImageByName(name: string, categoryName = ''): string {
+  const hay = `${name} ${categoryName}`.toLowerCase();
+
+  if (/\b(headphone|earbud|earphone|airpod|audio|speaker|anc|headset)\b/.test(hay)) {
+    return CATALOG_IMAGES.headphones;
+  }
+  if (/\b(watch|smartwatch|band|wearable|fitness|tracker)\b/.test(hay)) {
+    return CATALOG_IMAGES.smartwatch;
+  }
+  if (/\b(kurta|shawl|shalwar|kameez|shirt|apparel|fashion|cotton|clothing|dress)\b/.test(hay)) {
+    return CATALOG_IMAGES.kurta;
+  }
+  if (/\b(folio|sleeve|organizer|pouch|case)\b/.test(hay)) {
+    return CATALOG_IMAGES.folio;
+  }
+  if (/\b(satchel|bag|leather|messenger|backpack|wallet|handbag|briefcase)\b/.test(hay)) {
+    return CATALOG_IMAGES.satchel;
+  }
+  if (/\b(kettle|coffee|tea|kitchen|home|appliance|cookware|mug|pot)\b/.test(hay)) {
+    return CATALOG_IMAGES.kettle;
+  }
+  if (/\b(serum|cream|skincare|vitamin|beauty|lotion|face|skin|care|cleanser)\b/.test(hay)) {
+    return CATALOG_IMAGES.serum;
+  }
+  if (/\b(keyboard|mechanical|laptop|mouse|computing|desk|pc|monitor|keycap)\b/.test(hay)) {
+    return CATALOG_IMAGES.keyboard;
+  }
+
+  return CATALOG_IMAGES.hero;
+}

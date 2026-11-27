@@ -147,6 +147,8 @@ export interface OrderItemSnapshot {
   lineTotalPkr: number;
 }
 
+export type DeliveryMethod = 'standard' | 'bykea' | 'indrive' | 'yango';
+
 export interface Order {
   id: string;
   orderNumber: string;
@@ -157,6 +159,9 @@ export interface Order {
   shippingCity: string;
   shippingAddress: string;
   postalCode?: string;
+  deliveryMethod?: DeliveryMethod;
+  deliveryLabel?: string;
+  deliveryPin?: string;
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
   paymentRef?: string;
@@ -190,8 +195,13 @@ export interface SellerOrder {
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
   status: OrderStatus;
+  deliveryMethod?: DeliveryMethod;
+  deliveryFeePkr?: number;
+  deliveryPin?: string;
   trackingNumber?: string;
   courier?: string;
+  riderName?: string;
+  riderPhone?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -339,6 +349,9 @@ export interface PlatformSettings {
   defaultCommissionPercent: number;
   flatShippingPkr: number;
   freeShippingThresholdPkr: number;
+  bykeaFeePkr?: number;
+  indriveFeePkr?: number;
+  yangoFeePkr?: number;
   codEnabled: boolean;
   sellerRegistrationOpen: boolean;
   requireProductApproval: boolean;

@@ -25,6 +25,7 @@ export function safeUrl(url: string | undefined | null): string {
     trimmed.startsWith('http://') ||
     trimmed.startsWith('/uploads/') ||
     trimmed.startsWith('/assets/') ||
+    trimmed.startsWith('/src/assets/') ||
     trimmed.startsWith('data:image/')
   ) {
     return trimmed;
@@ -80,3 +81,18 @@ export const PAKISTAN_CITIES = [
   'Abbottabad',
   'Sargodha',
 ] as const;
+
+export function buildWhatsAppUrl(phone: string | undefined | null, message?: string): string {
+  let digits = (phone || '').replace(/\D/g, '');
+  if (digits.startsWith('00')) {
+    digits = digits.slice(2);
+  } else if (digits.startsWith('0') && digits.length >= 10) {
+    digits = `92${digits.slice(1)}`;
+  }
+  if (!digits) {
+    digits = '923000000000';
+  }
+  const base = `https://wa.me/${digits}`;
+  return message ? `${base}?text=${encodeURIComponent(message)}` : base;
+}
+

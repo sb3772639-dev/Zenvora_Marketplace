@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
-import { CheckCircle2, HelpCircle, Mail, Phone, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, HelpCircle, Mail, MessageCircle, Phone, ShieldCheck } from 'lucide-react';
 import { useMarketplace } from '../context/MarketplaceContext';
 import { db } from '../lib/firebase';
+import { buildWhatsAppUrl } from '../lib/formatters';
+import { PRIMARY_SUPPORT_PHONE, SECONDARY_SUPPORT_PHONE } from '../lib/seedData';
 import type { AppView } from '../types/marketplace';
+import { KineticText } from './KineticText';
 
 interface InfoPagesViewProps {
   view: Extract<AppView, 'about' | 'faq' | 'contact' | 'policies'>;
@@ -79,48 +82,62 @@ export function InfoPagesView({ view }: InfoPagesViewProps) {
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 py-10 space-y-8">
       {view === 'about' && (
-        <div className="bg-white border border-stone-200 rounded-2xl p-8 space-y-5">
-          <div className="text-xs font-semibold text-[#f85606]">About {settings.marketplaceName}</div>
-          <h1 className="text-3xl font-extrabold text-zinc-900">
-            Empowering Pakistani Independent Sellers & Nationwide Shoppers
-          </h1>
-          <p className="text-base text-zinc-700 leading-relaxed">
+        <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-8 space-y-5">
+          <div className="text-xs font-semibold text-[#4D694E]">About {settings.marketplaceName}</div>
+          <KineticText
+            as="h1"
+            text="Empowering Pakistani Independent Sellers & Nationwide Shoppers"
+            italicWords={['Pakistani', 'Independent']}
+            staggerMs={45}
+            replayKey={view}
+            triggerOnView={false}
+            className="text-3xl font-extrabold text-[#1E291F]"
+          />
+          <p className="text-base text-[#354436] leading-relaxed">
             {settings.marketplaceName} is a multi-vendor commerce platform engineered for Pakistan.
             Every listed merchant undergoes verification before publishing products, while buyers
             benefit from transparent PKR pricing, multi-seller cart splitting, real-time order
             tracking, and local payment rails including Cash on Delivery, JazzCash, and Easypaisa.
           </p>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-stone-200">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-[#E6D9B8]">
             <div>
-              <div className="text-2xl font-extrabold text-[#f85606] tabular-nums">
+              <div className="text-2xl font-extrabold text-[#4D694E] tabular-nums">
                 {settings.defaultCommissionPercent}%
               </div>
-              <div className="text-xs text-zinc-600 mt-1">Transparent seller commission</div>
+              <div className="text-xs text-[#475648] mt-1">Transparent seller commission</div>
             </div>
             <div>
-              <div className="text-2xl font-extrabold text-zinc-900 tabular-nums">100+ Cities</div>
-              <div className="text-xs text-zinc-600 mt-1">Nationwide courier coverage</div>
+              <div className="text-2xl font-extrabold text-[#1E291F] tabular-nums">100+ Cities</div>
+              <div className="text-xs text-[#475648] mt-1">Nationwide courier coverage</div>
             </div>
             <div>
-              <div className="text-2xl font-extrabold text-zinc-900 tabular-nums">PKR</div>
-              <div className="text-xs text-zinc-600 mt-1">Local pricing & payouts</div>
+              <div className="text-2xl font-extrabold text-[#1E291F] tabular-nums">PKR</div>
+              <div className="text-xs text-[#475648] mt-1">Local pricing & payouts</div>
             </div>
           </div>
         </div>
       )}
 
       {view === 'faq' && (
-        <div className="bg-white border border-stone-200 rounded-2xl p-8 space-y-6">
-          <div className="flex items-center gap-2 text-[#f85606] text-xs font-semibold">
+        <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-8 space-y-6">
+          <div className="flex items-center gap-2 text-[#4D694E] text-xs font-semibold">
             <HelpCircle className="w-4 h-4" />
             Help Center
           </div>
-          <h1 className="text-2xl font-extrabold text-zinc-900">Frequently Asked Questions</h1>
-          <div className="divide-y divide-stone-200">
+          <KineticText
+            as="h1"
+            text="Frequently Asked Questions"
+            italicWords={['Questions']}
+            staggerMs={48}
+            replayKey={view}
+            triggerOnView={false}
+            className="text-2xl font-extrabold text-[#1E291F]"
+          />
+          <div className="divide-y divide-[#E6D9B8]">
             {FAQS.map((item) => (
               <div key={item.q} className="py-4">
-                <h3 className="text-base font-bold text-zinc-900">{item.q}</h3>
-                <p className="text-sm text-zinc-600 mt-1.5 leading-relaxed">{item.a}</p>
+                <h3 className="text-base font-bold text-[#1E291F]">{item.q}</h3>
+                <p className="text-sm text-[#475648] mt-1.5 leading-relaxed">{item.a}</p>
               </div>
             ))}
           </div>
@@ -128,22 +145,52 @@ export function InfoPagesView({ view }: InfoPagesViewProps) {
       )}
 
       {view === 'contact' && (
-        <div className="bg-white border border-stone-200 rounded-2xl p-8 grid grid-cols-1 md:grid-cols-12 gap-8">
+        <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-8 grid grid-cols-1 md:grid-cols-12 gap-8">
           <div className="md:col-span-5 space-y-4">
-            <div className="text-xs font-semibold text-[#f85606]">Support Desk</div>
-            <h1 className="text-2xl font-extrabold text-zinc-900">Contact Zenvora</h1>
-            <p className="text-sm text-zinc-600 leading-relaxed">
+            <div className="text-xs font-semibold text-[#4D694E]">Support Desk</div>
+            <KineticText
+              as="h1"
+              text="Contact Zenvora"
+              italicWords={['Zenvora']}
+              staggerMs={55}
+              replayKey={view}
+              triggerOnView={false}
+              className="text-2xl font-extrabold text-[#1E291F]"
+            />
+            <p className="text-sm text-[#475648] leading-relaxed">
               Need help with an order, seller onboarding, or payout inquiry? Send a message to our
               support team.
             </p>
-            <div className="space-y-2.5 pt-2 text-sm text-zinc-700">
+            <div className="space-y-2.5 pt-2 text-sm text-[#354436]">
               <div className="flex items-center gap-2">
-                <Mail className="w-4 h-4 text-[#f85606]" />
+                <Mail className="w-4 h-4 text-[#4D694E]" />
                 <span>{settings.supportEmail}</span>
               </div>
               <div className="flex items-center gap-2">
-                <Phone className="w-4 h-4 text-[#f85606]" />
-                <span>{settings.supportPhone}</span>
+                <Phone className="w-4 h-4 text-[#4D694E] shrink-0" />
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 tabular-nums">
+                  <a href={`tel:${PRIMARY_SUPPORT_PHONE}`} className="hover:text-[#4D694E] font-medium">
+                    {PRIMARY_SUPPORT_PHONE}
+                  </a>
+                  <span className="text-[#8B988C]">/</span>
+                  <a href={`tel:${SECONDARY_SUPPORT_PHONE}`} className="hover:text-[#4D694E] font-medium">
+                    {SECONDARY_SUPPORT_PHONE}
+                  </a>
+                </div>
+              </div>
+              <div className="pt-2">
+                <a
+                  href={buildWhatsAppUrl(
+                    PRIMARY_SUPPORT_PHONE,
+                    `Assalam-o-Alaikum! I need help with ${settings.marketplaceName}.`
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-white text-xs font-bold transition-colors"
+                >
+                  <MessageCircle className="w-4 h-4 fill-current" />
+                  Chat on WhatsApp ({PRIMARY_SUPPORT_PHONE})
+                </a>
               </div>
             </div>
           </div>
@@ -151,49 +198,49 @@ export function InfoPagesView({ view }: InfoPagesViewProps) {
           <form onSubmit={handleContactSubmit} className="md:col-span-7 space-y-3.5">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Full Name</label>
+                <label className="block text-xs font-semibold text-[#354436] mb-1">Full Name</label>
                 <input
                   type="text"
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm"
+                  className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-sm focus:outline-none focus:border-[#4D694E]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Email</label>
+                <label className="block text-xs font-semibold text-[#354436] mb-1">Email</label>
                 <input
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm"
+                  className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-sm focus:outline-none focus:border-[#4D694E]"
                 />
               </div>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Subject</label>
+              <label className="block text-xs font-semibold text-[#354436] mb-1">Subject</label>
               <input
                 type="text"
                 required
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm"
+                className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-sm focus:outline-none focus:border-[#4D694E]"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Message</label>
+              <label className="block text-xs font-semibold text-[#354436] mb-1">Message</label>
               <textarea
                 rows={4}
                 required
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm"
+                className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-sm focus:outline-none focus:border-[#4D694E]"
               />
             </div>
             {error && <p className="text-xs text-red-600">{error}</p>}
             {sent && (
-              <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
+              <div className="p-3 rounded-lg bg-[#EEF3EE] border border-[#C5D5C6] text-xs text-[#2B3D2C] flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4" />
                 Message received. Our support team will follow up via email.
               </div>
@@ -201,7 +248,7 @@ export function InfoPagesView({ view }: InfoPagesViewProps) {
             <button
               type="submit"
               disabled={sending}
-              className="px-5 py-2.5 rounded-xl bg-[#f85606] text-white text-sm font-bold hover:bg-[#e04a00] disabled:opacity-60"
+              className="px-5 py-2.5 rounded-xl bg-[#4D694E] text-[#FFF3D5] text-sm font-bold hover:bg-[#3B523C] disabled:opacity-60 transition-colors"
             >
               {sending ? 'Sending...' : 'Send Message'}
             </button>
@@ -210,29 +257,37 @@ export function InfoPagesView({ view }: InfoPagesViewProps) {
       )}
 
       {view === 'policies' && (
-        <div className="bg-white border border-stone-200 rounded-2xl p-8 space-y-6">
-          <div className="flex items-center gap-2 text-[#f85606] text-xs font-semibold">
+        <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-8 space-y-6">
+          <div className="flex items-center gap-2 text-[#4D694E] text-xs font-semibold">
             <ShieldCheck className="w-4 h-4" />
             Marketplace Governance
           </div>
-          <h1 className="text-2xl font-extrabold text-zinc-900">Marketplace Policies</h1>
+          <KineticText
+            as="h1"
+            text="Marketplace Policies"
+            italicWords={['Policies']}
+            staggerMs={55}
+            replayKey={view}
+            triggerOnView={false}
+            className="text-2xl font-extrabold text-[#1E291F]"
+          />
 
-          <div className="space-y-5 divide-y divide-stone-200">
+          <div className="space-y-5 divide-y divide-[#E6D9B8]">
             <div className="pt-2">
-              <h2 className="text-base font-bold text-zinc-900">Terms & Conditions</h2>
-              <p className="text-sm text-zinc-600 mt-1.5 leading-relaxed">{settings.termsSummary}</p>
+              <h2 className="text-base font-bold text-[#1E291F]">Terms & Conditions</h2>
+              <p className="text-sm text-[#475648] mt-1.5 leading-relaxed">{settings.termsSummary}</p>
             </div>
             <div className="pt-4">
-              <h2 className="text-base font-bold text-zinc-900">Privacy Policy</h2>
-              <p className="text-sm text-zinc-600 mt-1.5 leading-relaxed">{settings.privacySummary}</p>
+              <h2 className="text-base font-bold text-[#1E291F]">Privacy Policy</h2>
+              <p className="text-sm text-[#475648] mt-1.5 leading-relaxed">{settings.privacySummary}</p>
             </div>
             <div className="pt-4">
-              <h2 className="text-base font-bold text-zinc-900">Refund & Return Policy</h2>
-              <p className="text-sm text-zinc-600 mt-1.5 leading-relaxed">{settings.refundPolicySummary}</p>
+              <h2 className="text-base font-bold text-[#1E291F]">Refund & Return Policy</h2>
+              <p className="text-sm text-[#475648] mt-1.5 leading-relaxed">{settings.refundPolicySummary}</p>
             </div>
             <div className="pt-4">
-              <h2 className="text-base font-bold text-zinc-900">Shipping Policy</h2>
-              <p className="text-sm text-zinc-600 mt-1.5 leading-relaxed">{settings.shippingPolicySummary}</p>
+              <h2 className="text-base font-bold text-[#1E291F]">Shipping Policy</h2>
+              <p className="text-sm text-[#475648] mt-1.5 leading-relaxed">{settings.shippingPolicySummary}</p>
             </div>
           </div>
         </div>

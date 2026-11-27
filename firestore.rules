@@ -248,7 +248,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'orderNumber', 'customerId', 'customerName', 'customerEmail', 'customerPhone',
-          'shippingCity', 'shippingAddress', 'postalCode', 'paymentMethod', 'paymentStatus', 'paymentRef',
+          'shippingCity', 'shippingAddress', 'postalCode', 'deliveryMethod', 'deliveryLabel', 'deliveryPin',
+          'paymentMethod', 'paymentStatus', 'paymentRef',
           'subtotalPkr', 'shippingPkr', 'discountPkr', 'couponCode', 'totalPkr', 'status', 'sellerIds',
           'createdAt', 'updatedAt'
         ]) &&
@@ -260,6 +261,9 @@ service cloud.firestore {
         isStr(data.shippingCity, 2, 64) &&
         isStr(data.shippingAddress, 5, 300) &&
         isOptStr(data, 'postalCode', 16) &&
+        (!('deliveryMethod' in data) || data.deliveryMethod in ['standard', 'bykea', 'indrive', 'yango']) &&
+        isOptStr(data, 'deliveryLabel', 80) &&
+        isOptStr(data, 'deliveryPin', 12) &&
         data.paymentMethod in ['cod', 'jazzcash', 'easypaisa'] &&
         data.paymentStatus in ['pending', 'awaiting_verification', 'paid', 'failed', 'refunded'] &&
         isOptStr(data, 'paymentRef', 120) &&
@@ -284,7 +288,8 @@ service cloud.firestore {
           'parentOrderId', 'orderNumber', 'sellerId', 'storeName', 'customerId', 'customerName',
           'customerPhone', 'shippingCity', 'shippingAddress', 'items', 'subtotalPkr', 'commissionRate',
           'commissionPkr', 'netEarningsPkr', 'paymentMethod', 'paymentStatus', 'status',
-          'trackingNumber', 'courier', 'createdAt', 'updatedAt'
+          'deliveryMethod', 'deliveryFeePkr', 'deliveryPin',
+          'trackingNumber', 'courier', 'riderName', 'riderPhone', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.parentOrderId) &&
         isStr(data.orderNumber, 4, 40) &&
@@ -303,8 +308,13 @@ service cloud.firestore {
         data.paymentMethod in ['cod', 'jazzcash', 'easypaisa'] &&
         data.paymentStatus in ['pending', 'awaiting_verification', 'paid', 'failed', 'refunded'] &&
         data.status in ['pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled', 'refunded'] &&
+        (!('deliveryMethod' in data) || data.deliveryMethod in ['standard', 'bykea', 'indrive', 'yango']) &&
+        (!('deliveryFeePkr' in data) || isNonNegNum(data.deliveryFeePkr)) &&
+        isOptStr(data, 'deliveryPin', 12) &&
         isOptStr(data, 'trackingNumber', 80) &&
         isOptStr(data, 'courier', 64) &&
+        isOptStr(data, 'riderName', 80) &&
+        isOptStr(data, 'riderPhone', 24) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -523,7 +533,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'marketplaceName', 'supportEmail', 'supportPhone', 'currency', 'defaultCommissionPercent',
-          'flatShippingPkr', 'freeShippingThresholdPkr', 'codEnabled', 'sellerRegistrationOpen',
+          'flatShippingPkr', 'freeShippingThresholdPkr', 'bykeaFeePkr', 'indriveFeePkr', 'yangoFeePkr',
+          'codEnabled', 'sellerRegistrationOpen',
           'requireProductApproval', 'jazzcashEnabled', 'easypaisaEnabled',
           'termsSummary', 'privacySummary', 'refundPolicySummary', 'shippingPolicySummary', 'updatedAt'
         ]) &&
@@ -531,9 +542,12 @@ service cloud.firestore {
         isStr(data.supportEmail, 3, 180) &&
         isStr(data.supportPhone, 5, 32) &&
         data.currency == 'PKR' &&
-        isNonNegNum(data.defaultCommissionPercent) && data.defaultCommissionPercent <= 50 &&
+        data.defaultCommissionPercent == 10 &&
         isNonNegNum(data.flatShippingPkr) &&
         isNonNegNum(data.freeShippingThresholdPkr) &&
+        (!('bykeaFeePkr' in data) || isNonNegNum(data.bykeaFeePkr)) &&
+        (!('indriveFeePkr' in data) || isNonNegNum(data.indriveFeePkr)) &&
+        (!('yangoFeePkr' in data) || isNonNegNum(data.yangoFeePkr)) &&
         data.codEnabled is bool &&
         data.sellerRegistrationOpen is bool &&
         data.requireProductApproval is bool &&
@@ -604,6 +618,7 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if isValidId(sellerId) && isSignedInVerified() && isOwner(sellerId) &&
         isValidSellerApplication(incoming()) && incoming().uid == sellerId &&
+        incoming().commissionRate == 10 &&
         incoming().status == 'pending' && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(sellerId) && isSignedInVerified() && isValidSellerApplication(incoming()) &&
         incoming().uid == existing().uid && incoming().createdAt == existing().createdAt &&
@@ -744,6 +759,10 @@ service cloud.firestore {
       allow list: if (isSignedIn() && (existing().sellerId == request.auth.uid || existing().customerId == request.auth.uid)) || isAdmin();
       allow create: if isValidId(subOrderId) && isSignedInVerified() && isValidSellerOrder(incoming()) &&
         incoming().customerId == request.auth.uid &&
+        incoming().commissionRate == 10 &&
+        (incoming().commissionPkr + incoming().netEarningsPkr) == incoming().subtotalPkr &&
+        incoming().commissionPkr * 10 >= incoming().subtotalPkr - 5 &&
+        incoming().commissionPkr * 10 <= incoming().subtotalPkr + 5 &&
         incoming().status == 'pending' &&
         incoming().paymentStatus in ['pending', 'awaiting_verification'] &&
         existsAfter(/databases/$(database)/documents/orders/$(incoming().parentOrderId)) &&
@@ -757,7 +776,7 @@ service cloud.firestore {
             incoming().commissionPkr == existing().commissionPkr &&
             incoming().netEarningsPkr == existing().netEarningsPkr &&
             incoming().subtotalPkr == existing().subtotalPkr &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'trackingNumber', 'courier', 'updatedAt'])) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'trackingNumber', 'courier', 'riderName', 'riderPhone', 'updatedAt'])) ||
           (isOwner(existing().customerId) && existing().status == 'pending' && incoming().status == 'cancelled' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
         );
@@ -801,6 +820,10 @@ service cloud.firestore {
       allow get: if isValidId(commissionId) && (isOwner(existing().sellerId) || isAdmin());
       allow list: if (isSignedIn() && existing().sellerId == request.auth.uid) || isAdmin();
       allow create: if isValidId(commissionId) && isSignedInVerified() && isValidCommissionRecord(incoming()) &&
+        incoming().ratePercent == 10 &&
+        (incoming().commissionAmountPkr + incoming().sellerNetPkr) == incoming().grossAmountPkr &&
+        incoming().commissionAmountPkr * 10 >= incoming().grossAmountPkr - 5 &&
+        incoming().commissionAmountPkr * 10 <= incoming().grossAmountPkr + 5 &&
         incoming().status == 'pending' &&
         incoming().createdAt == request.time && incoming().updatedAt == request.time &&
         existsAfter(/databases/$(database)/documents/seller_orders/$(incoming().sellerOrderId));

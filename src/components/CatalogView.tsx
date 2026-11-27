@@ -10,6 +10,7 @@ import {
 import { useMarketplace } from '../context/MarketplaceContext';
 import { effectivePrice, formatPkr } from '../lib/formatters';
 import type { Product } from '../types/marketplace';
+import { KineticText } from './KineticText';
 import { ProductCard } from './ProductCard';
 
 interface CatalogViewProps {
@@ -17,6 +18,8 @@ interface CatalogViewProps {
   onSearchChange: (q: string) => void;
   selectedCategoryId: string;
   onSelectCategory: (id: string) => void;
+  selectedSellerId: string;
+  onSelectSeller: (sellerId: string) => void;
   onSelectProduct: (product: Product) => void;
 }
 
@@ -34,9 +37,11 @@ export function CatalogView({
   onSearchChange,
   selectedCategoryId,
   onSelectCategory,
+  selectedSellerId,
+  onSelectSeller,
   onSelectProduct,
 }: CatalogViewProps) {
-  const { products, categories, loadingCatalog } = useMarketplace();
+  const { products, categories, stores, loadingCatalog } = useMarketplace();
   const [minPrice, setMinPrice] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
   const [selectedBrand, setSelectedBrand] = useState('all');
@@ -68,6 +73,7 @@ export function CatalogView({
 
     const list = products.filter((p) => {
       if (selectedCategoryId !== 'all' && p.categoryId !== selectedCategoryId) return false;
+      if (selectedSellerId !== 'all' && p.sellerId !== selectedSellerId) return false;
       if (selectedBrand !== 'all' && p.brand !== selectedBrand) return false;
       if (inStockOnly && p.stock <= 0) return false;
       if (minRating > 0 && (p.rating ?? 0) < minRating) return false;
@@ -99,7 +105,7 @@ export function CatalogView({
       return [...list].sort((a, b) => (b.soldCount ?? 0) - (a.soldCount ?? 0));
     }
     return list;
-  }, [products, searchQuery, selectedCategoryId, selectedBrand, inStockOnly, minRating, minPrice, maxPrice, sortBy]);
+  }, [products, searchQuery, selectedCategoryId, selectedSellerId, selectedBrand, inStockOnly, minRating, minPrice, maxPrice, sortBy]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -107,6 +113,7 @@ export function CatalogView({
 
   const hasActiveFilters =
     selectedCategoryId !== 'all' ||
+    selectedSellerId !== 'all' ||
     selectedBrand !== 'all' ||
     Boolean(minPrice) ||
     Boolean(maxPrice) ||
@@ -116,6 +123,7 @@ export function CatalogView({
 
   function resetAllFilters() {
     onSelectCategory('all');
+    onSelectSeller('all');
     setSelectedBrand('all');
     setMinPrice('');
     setMaxPrice('');
@@ -130,22 +138,43 @@ export function CatalogView({
       ? null
       : categories.find((c) => c.id === selectedCategoryId)?.name ?? null;
 
+  const activeStore =
+    selectedSellerId === 'all'
+      ? null
+      : stores.find((s) => s.sellerId === selectedSellerId) ?? null;
+
+  const sellerOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    stores.forEach((s) => map.set(s.sellerId, s.storeName));
+    products.forEach((p) => {
+      if (!map.has(p.sellerId)) map.set(p.sellerId, p.storeName);
+    });
+    return Array.from(map.entries()).map(([sellerId, storeName]) => ({ sellerId, storeName }));
+  }, [stores, products]);
+
   return (
     <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-8">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6 pb-5 border-b border-stone-200">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6 pb-5 border-b border-[#E6D9B8]">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-zinc-900">
-            {activeCategoryName || 'Marketplace Catalog'}
-          </h1>
-          <p className="text-sm text-zinc-500 mt-1 tabular-nums">
+          <KineticText
+            as="h1"
+            text={activeStore ? activeStore.storeName : activeCategoryName || 'Marketplace Catalog'}
+            italicWords={['Catalog', 'Marketplace']}
+            staggerMs={50}
+            replayKey={`${selectedCategoryId}-${selectedSellerId}`}
+            triggerOnView={false}
+            className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#1E291F]"
+          />
+          <p className="text-sm text-[#475648] mt-1 tabular-nums">
             Showing {filtered.length} verified product{filtered.length === 1 ? '' : 's'} · Prices in PKR
+            {activeStore?.city ? ` · Store in ${activeStore.city}` : ''}
             {searchQuery.trim() ? ` · Matching "${searchQuery.trim()}"` : ''}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative sm:hidden w-full">
-            <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-[#667567] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="search"
               value={searchQuery}
@@ -154,7 +183,7 @@ export function CatalogView({
                 setPage(1);
               }}
               placeholder="Search products in PKR..."
-              className="w-full pl-9 pr-3 py-2 rounded-lg border border-stone-300 bg-white text-sm focus:outline-none focus:border-[#f85606]"
+              className="w-full pl-9 pr-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-sm focus:outline-none focus:border-[#4D694E]"
             />
           </div>
 
@@ -162,7 +191,7 @@ export function CatalogView({
             <button
               type="button"
               onClick={resetAllFilters}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-stone-300 bg-white text-xs font-semibold text-zinc-700 hover:border-[#f85606] hover:text-[#f85606] transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-xs font-semibold text-[#354436] hover:border-[#4D694E] hover:text-[#4D694E] transition-colors whitespace-nowrap"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               Clear filters
@@ -173,7 +202,7 @@ export function CatalogView({
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
             aria-label="Sort products"
-            className="px-3.5 py-2 rounded-lg border border-stone-300 bg-white text-sm font-medium text-zinc-800 focus:outline-none focus:border-[#f85606]"
+            className="px-3.5 py-2 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-sm font-medium text-[#1E291F] focus:outline-none focus:border-[#4D694E]"
           >
             <option value="relevance">Sort: Featured Relevance</option>
             <option value="sold">Sort: Best Selling</option>
@@ -186,17 +215,17 @@ export function CatalogView({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Sidebar Filters */}
-        <aside className="lg:col-span-3 space-y-5 bg-white border border-stone-200 rounded-2xl p-5 lg:sticky lg:top-20">
-          <div className="flex items-center justify-between pb-3 border-b border-stone-100">
-            <span className="text-sm font-bold text-zinc-900 flex items-center gap-2">
-              <SlidersHorizontal className="w-4 h-4 text-[#f85606]" />
+        <aside className="lg:col-span-3 space-y-5 bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-5 lg:sticky lg:top-20">
+          <div className="flex items-center justify-between pb-3 border-b border-[#EFE4C6]">
+            <span className="text-sm font-bold text-[#1E291F] flex items-center gap-2">
+              <SlidersHorizontal className="w-4 h-4 text-[#4D694E]" />
               Refine Results
             </span>
             {hasActiveFilters && (
               <button
                 type="button"
                 onClick={resetAllFilters}
-                className="text-xs font-semibold text-[#f85606] hover:underline"
+                className="text-xs font-semibold text-[#4D694E] hover:underline"
               >
                 Reset
               </button>
@@ -204,7 +233,7 @@ export function CatalogView({
           </div>
 
           <div>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-500 mb-2">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#667567] mb-2">
               Category
             </h3>
             <div className="space-y-1">
@@ -216,12 +245,12 @@ export function CatalogView({
                 }}
                 className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-sm transition-colors ${
                   selectedCategoryId === 'all'
-                    ? 'bg-orange-50 text-[#f85606] font-semibold'
-                    : 'text-zinc-700 hover:bg-stone-50'
+                    ? 'bg-[#EEF3EE] text-[#4D694E] font-semibold'
+                    : 'text-[#354436] hover:bg-[#FFF8E6]'
                 }`}
               >
                 <span>All Categories</span>
-                <span className="text-xs text-zinc-400 tabular-nums">{products.length}</span>
+                <span className="text-xs text-[#667567] tabular-nums">{products.length}</span>
               </button>
               {categories.map((cat) => (
                 <button
@@ -233,12 +262,12 @@ export function CatalogView({
                   }}
                   className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-sm transition-colors ${
                     selectedCategoryId === cat.id
-                      ? 'bg-orange-50 text-[#f85606] font-semibold'
-                      : 'text-zinc-700 hover:bg-stone-50'
+                      ? 'bg-[#EEF3EE] text-[#4D694E] font-semibold'
+                      : 'text-[#354436] hover:bg-[#FFF8E6]'
                   }`}
                 >
                   <span className="truncate">{cat.name}</span>
-                  <span className="text-xs text-zinc-400 tabular-nums">
+                  <span className="text-xs text-[#667567] tabular-nums">
                     {categoryCounts.get(cat.id) ?? 0}
                   </span>
                 </button>
@@ -246,8 +275,8 @@ export function CatalogView({
             </div>
           </div>
 
-          <div className="pt-3 border-t border-stone-100">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-500 mb-2">
+          <div className="pt-3 border-t border-[#EFE4C6]">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#667567] mb-2">
               Price Range (PKR)
             </h3>
             <div className="grid grid-cols-2 gap-2 mb-2.5">
@@ -260,7 +289,7 @@ export function CatalogView({
                   setPage(1);
                 }}
                 placeholder="Min PKR"
-                className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 text-sm tabular-nums focus:outline-none focus:border-[#f85606]"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-sm tabular-nums focus:outline-none focus:border-[#4D694E]"
               />
               <input
                 type="number"
@@ -271,7 +300,7 @@ export function CatalogView({
                   setPage(1);
                 }}
                 placeholder="Max PKR"
-                className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 text-sm tabular-nums focus:outline-none focus:border-[#f85606]"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-sm tabular-nums focus:outline-none focus:border-[#4D694E]"
               />
             </div>
             <div className="space-y-1">
@@ -288,8 +317,8 @@ export function CatalogView({
                     }}
                     className={`w-full text-left px-2.5 py-1 rounded-md text-xs transition-colors ${
                       active
-                        ? 'bg-orange-50 text-[#f85606] font-semibold'
-                        : 'text-zinc-600 hover:bg-stone-50'
+                        ? 'bg-[#EEF3EE] text-[#4D694E] font-semibold'
+                        : 'text-[#475648] hover:bg-[#FFF8E6]'
                     }`}
                   >
                     {preset.label}
@@ -299,8 +328,8 @@ export function CatalogView({
             </div>
           </div>
 
-          <div className="pt-3 border-t border-stone-100">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-500 mb-2">
+          <div className="pt-3 border-t border-[#EFE4C6]">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#667567] mb-2">
               Customer Rating
             </h3>
             <div className="space-y-1">
@@ -318,8 +347,8 @@ export function CatalogView({
                   }}
                   className={`w-full flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-colors ${
                     minRating === opt.value
-                      ? 'bg-orange-50 text-[#f85606] font-semibold'
-                      : 'text-zinc-600 hover:bg-stone-50'
+                      ? 'bg-[#EEF3EE] text-[#4D694E] font-semibold'
+                      : 'text-[#475648] hover:bg-[#FFF8E6]'
                   }`}
                 >
                   {opt.value > 0 && <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />}
@@ -329,9 +358,32 @@ export function CatalogView({
             </div>
           </div>
 
+          {sellerOptions.length > 0 && (
+            <div className="pt-3 border-t border-[#EFE4C6]">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#667567] mb-2">
+                Verified Store
+              </h3>
+              <select
+                value={selectedSellerId}
+                onChange={(e) => {
+                  onSelectSeller(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-sm focus:outline-none focus:border-[#4D694E]"
+              >
+                <option value="all">All Stores</option>
+                {sellerOptions.map((s) => (
+                  <option key={s.sellerId} value={s.sellerId}>
+                    {s.storeName}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           {brands.length > 0 && (
-            <div className="pt-3 border-t border-stone-100">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-500 mb-2">
+            <div className="pt-3 border-t border-[#EFE4C6]">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#667567] mb-2">
                 Brand
               </h3>
               <select
@@ -340,7 +392,7 @@ export function CatalogView({
                   setSelectedBrand(e.target.value);
                   setPage(1);
                 }}
-                className="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-sm focus:outline-none focus:border-[#f85606]"
+                className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-sm focus:outline-none focus:border-[#4D694E]"
               >
                 <option value="all">All Brands</option>
                 {brands.map((b) => (
@@ -352,8 +404,8 @@ export function CatalogView({
             </div>
           )}
 
-          <div className="pt-3 border-t border-stone-100">
-            <label className="flex items-center gap-2.5 text-sm text-zinc-700 cursor-pointer">
+          <div className="pt-3 border-t border-[#EFE4C6]">
+            <label className="flex items-center gap-2.5 text-sm text-[#354436] cursor-pointer">
               <input
                 type="checkbox"
                 checked={inStockOnly}
@@ -361,7 +413,7 @@ export function CatalogView({
                   setInStockOnly(e.target.checked);
                   setPage(1);
                 }}
-                className="rounded border-stone-300 text-[#f85606] focus:ring-[#f85606]"
+                className="rounded border-[#D6C79E] text-[#4D694E] focus:ring-[#4D694E]"
               />
               In-stock items only
             </label>
@@ -373,13 +425,13 @@ export function CatalogView({
           {loadingCatalog ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
               {Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="bg-white border border-stone-200 rounded-xl h-80 animate-pulse" />
+                <div key={i} className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-xl h-80 animate-pulse" />
               ))}
             </div>
           ) : paginated.length === 0 ? (
-            <div className="bg-white border border-stone-200 rounded-2xl p-12 text-center space-y-3">
-              <p className="text-base font-bold text-zinc-900">No products match your filters</p>
-              <p className="text-sm text-zinc-500 max-w-md mx-auto">
+            <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-12 text-center space-y-3">
+              <p className="text-base font-bold text-[#1E291F]">No products match your filters</p>
+              <p className="text-sm text-[#475648] max-w-md mx-auto">
                 {minPrice || maxPrice
                   ? `No listings found between ${minPrice ? formatPkr(Number(minPrice)) : 'PKR 0'} and ${maxPrice ? formatPkr(Number(maxPrice)) : 'any price'}.`
                   : 'Try clearing your search keyword or adjusting category and brand filters.'}
@@ -388,7 +440,7 @@ export function CatalogView({
                 <button
                   type="button"
                   onClick={resetAllFilters}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#f85606] text-white text-xs font-bold hover:bg-[#e04a00] transition-colors"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#4D694E] text-[#FFF3D5] text-xs font-bold hover:bg-[#3B523C] transition-colors"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   Reset All Filters
@@ -409,19 +461,19 @@ export function CatalogView({
                     type="button"
                     disabled={safePage <= 1}
                     onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    className="p-2 rounded-lg border border-stone-300 bg-white disabled:opacity-40 hover:border-[#f85606]"
+                    className="p-2 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] disabled:opacity-40 hover:border-[#4D694E]"
                     aria-label="Previous page"
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </button>
-                  <span className="text-sm font-medium text-zinc-700 px-3 tabular-nums">
+                  <span className="text-sm font-medium text-[#354436] px-3 tabular-nums">
                     Page {safePage} of {totalPages}
                   </span>
                   <button
                     type="button"
                     disabled={safePage >= totalPages}
                     onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                    className="p-2 rounded-lg border border-stone-300 bg-white disabled:opacity-40 hover:border-[#f85606]"
+                    className="p-2 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] disabled:opacity-40 hover:border-[#4D694E]"
                     aria-label="Next page"
                   >
                     <ChevronRight className="w-4 h-4" />

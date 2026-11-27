@@ -10,9 +10,11 @@ import {
   setDoc,
   where,
 } from 'firebase/firestore';
+import { CATALOG_IMAGES, resolveProductImageByName } from '../assets/catalogImages';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   DEFAULT_PLATFORM_SETTINGS,
+  PRIMARY_SUPPORT_PHONE,
   SEED_BANNERS,
   SEED_CATEGORIES,
   SEED_COUPONS,
@@ -21,11 +23,13 @@ import {
   seedDevelopmentMarketplace,
 } from '../lib/seedData';
 import { effectivePrice } from '../lib/formatters';
+import { getDeliveryFeePkr } from '../lib/deliveryPartners';
 import type {
   Banner,
   CartItem,
   Category,
   Coupon,
+  DeliveryMethod,
   PaymentProviderStatus,
   PlatformSettings,
   Product,
@@ -50,6 +54,8 @@ interface MarketplaceContextValue {
   cartDiscountPkr: number;
   cartShippingPkr: number;
   cartTotalPkr: number;
+  deliveryMethod: DeliveryMethod;
+  setDeliveryMethod: (method: DeliveryMethod) => void;
   addToCart: (product: Product, quantity?: number, size?: string, color?: string) => void;
   updateCartQuantity: (productId: string, quantity: number, size?: string, color?: string) => void;
   removeFromCart: (productId: string, size?: string, color?: string) => void;
@@ -57,6 +63,8 @@ interface MarketplaceContextValue {
   applyCouponCode: (code: string) => { ok: boolean; message: string };
   clearCoupon: () => void;
   toggleWishlist: (productId: string) => Promise<void>;
+  recentlyViewedIds: string[];
+  recordProductView: (productId: string) => void;
   refreshPublicCatalog: () => Promise<void>;
 }
 
@@ -75,7 +83,76 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const [wishlistIds, setWishlistIds] = useState<string[]>([]);
   const [appliedCouponCode, setAppliedCouponCode] = useState<string>('');
   const [loadingCatalog, setLoadingCatalog] = useState(true);
+  const [recentlyViewedIds, setRecentlyViewedIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('zenvora_recently_viewed');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>('bykea');
   const autoSeededRef = useRef(false);
+
+  function normalizeSettings(raw: PlatformSettings): PlatformSettings {
+    const phone =
+      !raw.supportPhone || raw.supportPhone === '+92 300 0000000'
+        ? PRIMARY_SUPPORT_PHONE
+        : raw.supportPhone;
+    return {
+      ...raw,
+      supportPhone: phone,
+      defaultCommissionPercent: 10,
+      bykeaFeePkr: typeof raw.bykeaFeePkr === 'number' ? raw.bykeaFeePkr : 300,
+      indriveFeePkr: typeof raw.indriveFeePkr === 'number' ? raw.indriveFeePkr : 350,
+      yangoFeePkr: typeof raw.yangoFeePkr === 'number' ? raw.yangoFeePkr : 350,
+    };
+  }
+
+  function recordProductView(productId: string) {
+    setRecentlyViewedIds((prev) => {
+      const next = [productId, ...prev.filter((id) => id !== productId)].slice(0, 8);
+      try {
+        localStorage.setItem('zenvora_recently_viewed', JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  }
+
+  function normalizeProduct(prod: Product): Product {
+    const seedMatch = SEED_PRODUCTS.find((s) => s.id === prod.id);
+    const cleaned = (prod.images || [])
+      .map((img) => {
+        if (
+          !img ||
+          img.startsWith('/src/assets/') ||
+          img.startsWith('/assets/') ||
+          img.includes('hero_zenvora_marketplace')
+        ) {
+          return seedMatch?.images?.[0] || resolveProductImageByName(prod.name, prod.categoryName);
+        }
+        return img;
+      })
+      .filter(Boolean);
+    if (cleaned.length === 0) {
+      return {
+        ...prod,
+        images: [seedMatch?.images?.[0] || resolveProductImageByName(prod.name, prod.categoryName)],
+      };
+    }
+    return { ...prod, images: cleaned };
+  }
+
+  function normalizeBanner(banner: Banner): Banner {
+    const firstImg = banner.imageUrl || '';
+    if (!firstImg || firstImg.startsWith('/src/assets/') || firstImg.startsWith('/assets/')) {
+      return { ...banner, imageUrl: CATALOG_IMAGES.hero };
+    }
+    return banner;
+  }
 
   async function refreshPublicCatalog() {
     setLoadingCatalog(true);
@@ -96,7 +173,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           getDoc(doc(db, 'platform_settings', 'global')),
         ]);
 
-      setDbProducts(prodSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Product)));
+      setDbProducts(prodSnap.docs.map((d) => normalizeProduct({ id: d.id, ...d.data() } as Product)));
       setDbCategories(
         catSnap.docs
           .map((d) => ({ id: d.id, ...d.data() } as Category))
@@ -105,12 +182,12 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       setDbStores(storeSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Storefront)));
       setDbBanners(
         bannerSnap.docs
-          .map((d) => ({ id: d.id, ...d.data() } as Banner))
+          .map((d) => normalizeBanner({ id: d.id, ...d.data() } as Banner))
           .sort((a, b) => a.sortOrder - b.sortOrder)
       );
       setDbCoupons(couponSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Coupon)));
       if (settingsSnap.exists()) {
-        setSettings(settingsSnap.data() as PlatformSettings);
+        setSettings(normalizeSettings(settingsSnap.data() as PlatformSettings));
       }
     } catch (error) {
       console.error('Error loading marketplace catalog:', error);
@@ -138,7 +215,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         where('approvalStatus', '==', 'approved')
       ),
       (snap) => {
-        setDbProducts(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Product)));
+        setDbProducts(snap.docs.map((d) => normalizeProduct({ id: d.id, ...d.data() } as Product)));
         setLoadingCatalog(false);
       },
       (err) => {
@@ -165,7 +242,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       doc(db, 'platform_settings', 'global'),
       (snap) => {
         if (snap.exists()) {
-          setSettings(snap.data() as PlatformSettings);
+          setSettings(normalizeSettings(snap.data() as PlatformSettings));
         }
       },
       (err) => {
@@ -348,8 +425,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   const cartShippingPkr = useMemo(() => {
     if (cart.length === 0) return 0;
-    return cartSubtotalPkr >= settings.freeShippingThresholdPkr ? 0 : settings.flatShippingPkr;
-  }, [cart.length, cartSubtotalPkr, settings]);
+    return getDeliveryFeePkr(deliveryMethod, cartSubtotalPkr, settings);
+  }, [cart.length, cartSubtotalPkr, deliveryMethod, settings]);
 
   const cartTotalPkr = Math.max(0, cartSubtotalPkr - cartDiscountPkr + cartShippingPkr);
 
@@ -413,6 +490,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         cartDiscountPkr,
         cartShippingPkr,
         cartTotalPkr,
+        deliveryMethod,
+        setDeliveryMethod,
         addToCart,
         updateCartQuantity,
         removeFromCart,
@@ -420,6 +499,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         applyCouponCode,
         clearCoupon,
         toggleWishlist,
+        recentlyViewedIds,
+        recordProductView,
         refreshPublicCatalog,
       }}
     >

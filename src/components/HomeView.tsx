@@ -1,24 +1,37 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Check,
   CheckCircle2,
+  Clock,
   ShieldCheck,
   Sparkles,
   Store,
+  Tag,
   Truck,
   Wallet,
+  Zap,
 } from 'lucide-react';
 import { CATALOG_IMAGES } from '../assets/catalogImages';
 import { useAuth } from '../context/AuthContext';
 import { useMarketplace } from '../context/MarketplaceContext';
+import { formatPkr } from '../lib/formatters';
 import { seedDevelopmentMarketplace } from '../lib/seedData';
 import type { AppView, Product } from '../types/marketplace';
+import { KineticText } from './KineticText';
 import { ProductCard } from './ProductCard';
 import { ProductImage } from './ProductImage';
 
 interface HomeViewProps {
-  onNavigate: (view: AppView, opts?: { categoryId?: string }) => void;
+  onNavigate: (view: AppView, opts?: { categoryId?: string; sellerId?: string }) => void;
   onSelectProduct: (product: Product) => void;
+}
+
+function getSecondsUntilMidnight(): number {
+  const now = new Date();
+  const midnight = new Date(now);
+  midnight.setHours(24, 0, 0, 0);
+  return Math.max(0, Math.floor((midnight.getTime() - now.getTime()) / 1000));
 }
 
 export function HomeView({ onNavigate, onSelectProduct }: HomeViewProps) {
@@ -28,19 +41,61 @@ export function HomeView({ onNavigate, onSelectProduct }: HomeViewProps) {
     categories,
     stores,
     banners,
+    coupons,
     settings,
+    appliedCoupon,
+    recentlyViewedIds,
+    applyCouponCode,
     loadingCatalog,
     isPreviewCatalog,
     refreshPublicCatalog,
   } = useMarketplace();
 
-  const [activeTab, setActiveTab] = useState<'featured' | 'flash' | 'bestsellers' | 'recommended'>('featured');
+  const [activeTab, setActiveTab] = useState<'latest' | 'featured' | 'flash' | 'bestsellers' | 'recommended'>('featured');
   const [seeding, setSeeding] = useState(false);
   const [seedError, setSeedError] = useState<string | null>(null);
+  const [countdownSec, setCountdownSec] = useState<number>(() => getSecondsUntilMidnight());
+  const [collectedCode, setCollectedCode] = useState<string | null>(null);
+  const [voucherNotice, setVoucherNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setCountdownSec(getSecondsUntilMidnight());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const hours = String(Math.floor(countdownSec / 3600)).padStart(2, '0');
+  const minutes = String(Math.floor((countdownSec % 3600) / 60)).padStart(2, '0');
+  const seconds = String(countdownSec % 60).padStart(2, '0');
+
+  const flashProducts = useMemo(() => {
+    const flash = products.filter((p) => p.isFlashSale || (p.discountPricePkr && p.discountPricePkr < p.pricePkr));
+    return (flash.length > 0 ? flash : products).slice(0, 4);
+  }, [products]);
+
+  const recentlyViewedProducts = useMemo(
+    () =>
+      recentlyViewedIds
+        .map((id) => products.find((p) => p.id === id))
+        .filter((p): p is Product => Boolean(p))
+        .slice(0, 4),
+    [recentlyViewedIds, products]
+  );
 
   const primaryBanner = banners[0];
 
   const displayedProducts = useMemo(() => {
+    const getCreatedMs = (p: Product): number => {
+      const ts = p.createdAt as { toMillis?: () => number; seconds?: number } | undefined;
+      if (ts?.toMillis) return ts.toMillis();
+      if (typeof ts?.seconds === 'number') return ts.seconds * 1000;
+      return 0;
+    };
+
+    if (activeTab === 'latest') {
+      return [...products].sort((a, b) => getCreatedMs(b) - getCreatedMs(a)).slice(0, 8);
+    }
     if (activeTab === 'flash') {
       const flash = products.filter((p) => p.isFlashSale || (p.discountPricePkr && p.discountPricePkr < p.pricePkr));
       return (flash.length > 0 ? flash : products).slice(0, 8);
@@ -51,8 +106,9 @@ export function HomeView({ onNavigate, onSelectProduct }: HomeViewProps) {
     if (activeTab === 'recommended') {
       return [...products].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0)).slice(0, 8);
     }
+    const newlyAdded = products.filter((p) => !p.isFeatured).sort((a, b) => getCreatedMs(b) - getCreatedMs(a));
     const featured = products.filter((p) => p.isFeatured);
-    return (featured.length > 0 ? featured : products).slice(0, 8);
+    return [...newlyAdded, ...featured].slice(0, 8);
   }, [products, activeTab]);
 
   async function handleSeedCatalog() {
@@ -73,12 +129,12 @@ export function HomeView({ onNavigate, onSelectProduct }: HomeViewProps) {
     <div className="space-y-12 pb-8">
       {/* Slim Category Bar */}
       {categories.length > 0 && (
-        <div className="bg-white border-b border-stone-200">
-          <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-2.5 flex items-center gap-6 overflow-x-auto text-xs font-medium text-zinc-700">
+        <div className="bg-[#FFFDF7] border-b border-[#E6D9B8]">
+          <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-2.5 flex items-center gap-6 overflow-x-auto text-xs font-medium text-[#354436]">
             <button
               type="button"
               onClick={() => onNavigate('catalog', { categoryId: 'all' })}
-              className="whitespace-nowrap shrink-0 text-[#f85606] font-semibold hover:underline"
+              className="whitespace-nowrap shrink-0 text-[#4D694E] font-semibold hover:underline"
             >
               All Categories
             </button>
@@ -89,7 +145,7 @@ export function HomeView({ onNavigate, onSelectProduct }: HomeViewProps) {
                   key={cat.id}
                   type="button"
                   onClick={() => onNavigate('catalog', { categoryId: cat.id })}
-                  className="whitespace-nowrap shrink-0 hover:text-[#f85606] transition-colors"
+                  className="whitespace-nowrap shrink-0 hover:text-[#4D694E] transition-colors"
                 >
                   {cat.name}
                 </button>
@@ -100,19 +156,37 @@ export function HomeView({ onNavigate, onSelectProduct }: HomeViewProps) {
 
       {/* Hero Showcase */}
       <section className="max-w-[1360px] mx-auto px-4 sm:px-6 pt-4">
-        <div className="bg-white border border-stone-200 rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
+        <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
           <div className="lg:col-span-5 p-6 sm:p-10 flex flex-col justify-between gap-6">
             <div>
-              <div className="text-xs font-semibold text-[#f85606] mb-3">
-                Pakistan Multi-Vendor Marketplace · PKR
-              </div>
-              <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-zinc-900 leading-tight [text-wrap:balance]">
-                {primaryBanner?.title || 'Shop Verified Pakistani Brands & Electronics'}
-              </h1>
-              <p className="mt-4 text-sm sm:text-base text-zinc-600 leading-relaxed max-w-md">
-                {primaryBanner?.subtitle ||
-                  'Discover studio electronics, stitched menswear, handcrafted leather goods, and home essentials with nationwide Cash on Delivery, JazzCash, and Easypaisa.'}
-              </p>
+              <KineticText
+                as="div"
+                text="Pakistan Multi-Vendor Marketplace · PKR"
+                staggerMs={32}
+                baseDelayMs={20}
+                triggerOnView={false}
+                className="text-xs font-semibold text-[#4D694E] mb-3 tracking-wide uppercase"
+              />
+              <KineticText
+                as="h1"
+                text={primaryBanner?.title || 'Shop Verified Pakistani Brands & Electronics'}
+                italicWords={['Verified', 'Pakistani', 'Curated', 'Brands', 'Electronics']}
+                staggerMs={52}
+                baseDelayMs={80}
+                triggerOnView={false}
+                className="text-3xl sm:text-4xl lg:text-[2.6rem] font-extrabold tracking-tight text-[#1E291F] leading-[1.12] [text-wrap:balance]"
+              />
+              <KineticText
+                as="p"
+                text={
+                  primaryBanner?.subtitle ||
+                  'Discover studio electronics, stitched menswear, handcrafted leather goods, and home essentials with nationwide Cash on Delivery, JazzCash, and Easypaisa.'
+                }
+                staggerMs={20}
+                baseDelayMs={260}
+                triggerOnView={false}
+                className="mt-4 text-sm sm:text-base text-[#475648] leading-relaxed max-w-md"
+              />
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
@@ -121,7 +195,7 @@ export function HomeView({ onNavigate, onSelectProduct }: HomeViewProps) {
                 onClick={() =>
                   onNavigate('catalog', { categoryId: primaryBanner?.ctaCategory || 'all' })
                 }
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#f85606] text-white text-sm font-bold hover:bg-[#e04a00] transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#4D694E] text-[#FFF3D5] text-sm font-bold hover:bg-[#3B523C] transition-colors whitespace-nowrap shrink-0"
               >
                 {primaryBanner?.ctaLabel || 'Browse Marketplace'}
                 <ArrowRight className="w-4 h-4" />
@@ -129,14 +203,14 @@ export function HomeView({ onNavigate, onSelectProduct }: HomeViewProps) {
               <button
                 type="button"
                 onClick={() => onNavigate('seller-register')}
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl border border-stone-300 bg-white text-sm font-semibold text-zinc-800 hover:border-[#f85606] hover:text-[#f85606] transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl border border-[#D6C79E] bg-[#FFF8E6] text-sm font-semibold text-[#1E291F] hover:border-[#4D694E] hover:text-[#4D694E] transition-colors whitespace-nowrap shrink-0"
               >
                 Become a Seller
               </button>
             </div>
           </div>
 
-          <div className="lg:col-span-7 relative min-h-[260px] lg:min-h-[380px] bg-stone-100">
+          <div className="lg:col-span-7 relative min-h-[260px] lg:min-h-[380px] bg-[#FFF8E6]">
             <ProductImage
               src={primaryBanner?.imageUrl || CATALOG_IMAGES.hero}
               alt="Zenvora Marketplace curated collection"
@@ -155,12 +229,12 @@ export function HomeView({ onNavigate, onSelectProduct }: HomeViewProps) {
           ].map((item) => (
             <div
               key={item.title}
-              className="bg-white border border-stone-200 rounded-xl px-4 py-3 flex items-center gap-3"
+              className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-xl px-4 py-3 flex items-center gap-3"
             >
-              <item.icon className="w-5 h-5 text-[#f85606] shrink-0" />
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-zinc-900 truncate">{item.title}</div>
-                <div className="text-xs text-zinc-500 truncate">{item.sub}</div>
+              <item.icon className="w-5 h-5 text-[#4D694E] shrink-0" />
+              <div data-kinetic-block className="min-w-0">
+                <div className="text-xs font-bold text-[#1E291F] truncate">{item.title}</div>
+                <div className="text-xs text-[#667567] truncate">{item.sub}</div>
               </div>
             </div>
           ))}
@@ -170,10 +244,10 @@ export function HomeView({ onNavigate, onSelectProduct }: HomeViewProps) {
       {/* Admin Sync Prompt shown only to signed-in Admin if Firestore has not been synced yet */}
       {isPreviewCatalog && isAdmin && (
         <section className="max-w-[1360px] mx-auto px-4 sm:px-6">
-          <div className="bg-white border border-orange-200 rounded-2xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="bg-[#FFFDF7] border border-[#B8CAB9] rounded-2xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div>
-              <div className="text-xs font-semibold text-[#f85606]">Admin Database Sync</div>
-              <p className="text-sm text-zinc-700 mt-0.5">
+              <div className="text-xs font-semibold text-[#4D694E]">Admin Database Sync</div>
+              <p className="text-sm text-[#354436] mt-0.5">
                 Starter products are displayed in preview mode. Sync them to Firestore so live checkout, stock updates, and reviews are enabled.
               </p>
               {seedError && <p className="text-xs text-red-600 mt-1">{seedError}</p>}
@@ -183,7 +257,7 @@ export function HomeView({ onNavigate, onSelectProduct }: HomeViewProps) {
               type="button"
               disabled={seeding}
               onClick={() => void handleSeedCatalog()}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#f85606] text-white text-sm font-bold hover:bg-[#e04a00] disabled:opacity-60 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#4D694E] text-[#FFF3D5] text-sm font-bold hover:bg-[#3B523C] disabled:opacity-60 whitespace-nowrap shrink-0"
             >
               <Sparkles className="w-4 h-4" />
               {seeding ? 'Syncing Catalog...' : 'Sync Catalog to Firestore'}
@@ -192,20 +266,157 @@ export function HomeView({ onNavigate, onSelectProduct }: HomeViewProps) {
         </section>
       )}
 
+      {/* Daraz-style Flash Sale Strip with Live Countdown */}
+      {flashProducts.length > 0 && (
+        <section className="max-w-[1360px] mx-auto px-4 sm:px-6">
+          <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-5 sm:p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#EFE4C6]">
+              <div className="flex flex-wrap items-center gap-3 sm:gap-5">
+                <div className="inline-flex items-center gap-2 text-[#4D694E] font-extrabold text-lg sm:text-xl">
+                  <Zap className="w-5 h-5 fill-current" />
+                  <KineticText
+                    as="span"
+                    text="Flash Sale"
+                    italicWords={['Sale']}
+                    staggerMs={55}
+                    className="font-display"
+                  />
+                </div>
+                <div className="flex items-center gap-2 text-xs text-[#475648]">
+                  <Clock className="w-3.5 h-3.5 text-[#667567]" />
+                  <span>Ending in</span>
+                  <div className="flex items-center gap-1 font-mono font-bold text-[#FFF3D5] tabular-nums">
+                    <span className="px-2 py-1 rounded bg-[#4D694E]">{hours}</span>
+                    <span className="text-[#1E291F]">:</span>
+                    <span className="px-2 py-1 rounded bg-[#4D694E]">{minutes}</span>
+                    <span className="text-[#1E291F]">:</span>
+                    <span className="px-2 py-1 rounded bg-[#4D694E]">{seconds}</span>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('catalog', { categoryId: 'all', sellerId: 'all' })}
+                className="text-xs font-bold text-[#4D694E] hover:underline inline-flex items-center gap-1"
+              >
+                Shop All Flash Deals
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              {flashProducts.map((product) => (
+                <ProductCard key={product.id} product={product} onSelect={onSelectProduct} />
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Collectible Vouchers & Promo Strip */}
+      {coupons.filter((c) => c.isActive).length > 0 && (
+        <section className="max-w-[1360px] mx-auto px-4 sm:px-6">
+          <div className="bg-[#EEF3EE] border border-[#B8CAB9] rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div>
+              <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#4D694E] mb-1">
+                <Tag className="w-3.5 h-3.5" />
+                Zenvora Vouchers
+              </div>
+              <KineticText
+                as="h3"
+                text="Collect instant discount vouchers for your cart"
+                italicWords={['instant', 'vouchers']}
+                staggerMs={38}
+                className="text-base font-bold text-[#1E291F]"
+              />
+              {voucherNotice && <p className="text-xs text-[#3B523C] font-medium mt-1">{voucherNotice}</p>}
+            </div>
+
+            <div className="flex flex-wrap gap-3">
+              {coupons
+                .filter((c) => c.isActive)
+                .slice(0, 3)
+                .map((coupon) => {
+                  const isApplied = appliedCoupon?.code === coupon.code;
+                  const isCopied = collectedCode === coupon.code;
+                  return (
+                    <div
+                      key={coupon.id}
+                      className="bg-[#FFFDF7] border border-[#C5D5C6] rounded-xl px-4 py-2.5 flex items-center gap-4 shadow-xs"
+                    >
+                      <div>
+                        <div className="text-sm font-extrabold text-[#4D694E] tabular-nums">
+                          {coupon.discountType === 'percent'
+                            ? `${coupon.discountValue}% OFF`
+                            : `${formatPkr(coupon.discountValue)} OFF`}
+                        </div>
+                        <div className="text-[11px] text-[#667567] tabular-nums">
+                          Code: <span className="font-mono font-semibold text-[#1E291F]">{coupon.code}</span> · Min{' '}
+                          {formatPkr(coupon.minOrderPkr)}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(coupon.code).catch(() => {});
+                          setCollectedCode(coupon.code);
+                          const res = applyCouponCode(coupon.code);
+                          setVoucherNotice(
+                            res.ok
+                              ? `Voucher ${coupon.code} applied to your cart!`
+                              : `Voucher ${coupon.code} copied! ${res.message}`
+                          );
+                          setTimeout(() => setCollectedCode(null), 2500);
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
+                          isApplied || isCopied
+                            ? 'bg-[#263627] text-[#FFF3D5]'
+                            : 'bg-[#4D694E] text-[#FFF3D5] hover:bg-[#3B523C]'
+                        }`}
+                      >
+                        {isApplied ? (
+                          <span className="inline-flex items-center gap-1">
+                            <Check className="w-3.5 h-3.5" />
+                            Applied
+                          </span>
+                        ) : isCopied ? (
+                          'Copied!'
+                        ) : (
+                          'Collect'
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Curated Marketplace Showcase (Flash Deals / Featured / Best Sellers / Recommended) */}
       <section className="max-w-[1360px] mx-auto px-4 sm:px-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
           <div>
-            <h2 className="text-2xl font-bold text-zinc-900">Marketplace Showcase</h2>
-            <p className="text-sm text-zinc-500">
+            <KineticText
+              as="h2"
+              text="Marketplace Showcase"
+              italicWords={['Showcase']}
+              staggerMs={55}
+              replayKey={activeTab}
+              className="text-2xl font-bold text-[#1E291F]"
+            />
+            <p className="text-sm text-[#475648]">
               Live listings from verified sellers across Karachi, Lahore, and Islamabad
             </p>
           </div>
 
-          <div className="flex items-center gap-1 p-1 bg-stone-200/70 rounded-xl overflow-x-auto">
+          <div className="flex items-center gap-1 p-1 bg-[#EFE4C6] rounded-xl overflow-x-auto">
             {(
               [
                 { id: 'featured', label: 'Featured' },
+                { id: 'latest', label: 'New Arrivals' },
                 { id: 'flash', label: 'Flash Deals' },
                 { id: 'bestsellers', label: 'Best Selling' },
                 { id: 'recommended', label: 'Recommended' },
@@ -217,8 +428,8 @@ export function HomeView({ onNavigate, onSelectProduct }: HomeViewProps) {
                 onClick={() => setActiveTab(tab.id)}
                 className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   activeTab === tab.id
-                    ? 'bg-white text-zinc-900 shadow-sm'
-                    : 'text-zinc-600 hover:text-zinc-900'
+                    ? 'bg-[#FFFDF7] text-[#1E291F] shadow-sm'
+                    : 'text-[#475648] hover:text-[#1E291F]'
                 }`}
               >
                 {tab.label}
@@ -230,7 +441,7 @@ export function HomeView({ onNavigate, onSelectProduct }: HomeViewProps) {
         {loadingCatalog ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
             {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="bg-white border border-stone-200 rounded-xl h-80 animate-pulse" />
+              <div key={i} className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-xl h-80 animate-pulse" />
             ))}
           </div>
         ) : displayedProducts.length > 0 ? (
@@ -244,7 +455,7 @@ export function HomeView({ onNavigate, onSelectProduct }: HomeViewProps) {
               <button
                 type="button"
                 onClick={() => onNavigate('catalog', { categoryId: 'all' })}
-                className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl border border-stone-300 bg-white text-sm font-semibold text-zinc-900 hover:border-[#f85606] hover:text-[#f85606] transition-colors"
+                className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl border border-[#D6C79E] bg-[#FFFDF7] text-sm font-semibold text-[#1E291F] hover:border-[#4D694E] hover:text-[#4D694E] transition-colors"
               >
                 View Full Catalog ({products.length} items)
                 <ArrowRight className="w-4 h-4" />
@@ -257,58 +468,104 @@ export function HomeView({ onNavigate, onSelectProduct }: HomeViewProps) {
       {/* Featured Sellers & Categories */}
       {(stores.length > 0 || categories.length > 0) && (
         <section className="max-w-[1360px] mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-7 bg-white border border-stone-200 rounded-2xl p-6">
+          <div className="lg:col-span-7 bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-bold text-zinc-900">Verified Stores</h3>
+              <KineticText
+                as="h3"
+                text="Verified Stores"
+                italicWords={['Verified']}
+                staggerMs={55}
+                className="text-lg font-bold text-[#1E291F]"
+              />
               <button
                 type="button"
                 onClick={() => onNavigate('seller-register')}
-                className="text-xs font-semibold text-[#f85606] hover:underline"
+                className="text-xs font-semibold text-[#4D694E] hover:underline"
               >
                 Open your store
               </button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               {stores.slice(0, 3).map((store) => (
-                <div
+                <button
                   key={store.id}
-                  className="p-4 rounded-xl border border-stone-200 bg-stone-50 flex flex-col justify-between gap-3"
+                  type="button"
+                  onClick={() =>
+                    onNavigate('catalog', { categoryId: 'all', sellerId: store.sellerId })
+                  }
+                  className="p-4 rounded-xl border border-[#E6D9B8] bg-[#FFF8E6] hover:border-[#4D694E] hover:bg-[#EEF3EE] flex flex-col justify-between gap-3 text-left transition-colors"
                 >
                   <div>
-                    <div className="flex items-center gap-2 text-[#f85606] mb-2">
+                    <div className="flex items-center gap-2 text-[#4D694E] mb-2">
                       <Store className="w-4 h-4" />
-                      <span className="text-xs font-semibold text-zinc-500">
+                      <span className="text-xs font-semibold text-[#667567]">
                         {store.city || 'Pakistan'}
                       </span>
                     </div>
-                    <h4 className="text-sm font-bold text-zinc-900">{store.storeName}</h4>
-                    <p className="text-xs text-zinc-600 mt-1 line-clamp-2">{store.description}</p>
+                    <h4 className="text-sm font-bold text-[#1E291F]">{store.storeName}</h4>
+                    <p className="text-xs text-[#475648] mt-1 line-clamp-2">{store.description}</p>
                   </div>
-                  <div className="text-xs text-zinc-500 tabular-nums">
-                    {(store.rating ?? 4.8).toFixed(1)} rating · {store.totalSales ?? 0} orders
+                  <div className="flex items-center justify-between text-xs text-[#667567] tabular-nums pt-1">
+                    <span>
+                      {(store.rating ?? 4.8).toFixed(1)} rating · {store.totalSales ?? 0} orders
+                    </span>
+                    <span className="font-bold text-[#4D694E]">Visit →</span>
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           </div>
 
-          <div className="lg:col-span-5 bg-white border border-stone-200 rounded-2xl p-6">
-            <h3 className="text-lg font-bold text-zinc-900 mb-4">Shop by Category</h3>
+          <div className="lg:col-span-5 bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6">
+            <KineticText
+              as="h3"
+              text="Shop by Category"
+              italicWords={['Category']}
+              staggerMs={55}
+              className="text-lg font-bold text-[#1E291F] mb-4"
+            />
             <div className="grid grid-cols-2 gap-3">
               {categories.slice(0, 6).map((cat) => (
                 <button
                   key={cat.id}
                   type="button"
-                  onClick={() => onNavigate('catalog', { categoryId: cat.id })}
-                  className="p-3.5 rounded-xl border border-stone-200 bg-stone-50 hover:border-[#f85606] hover:bg-orange-50/40 text-left transition-colors"
+                  onClick={() => onNavigate('catalog', { categoryId: cat.id, sellerId: 'all' })}
+                  className="p-3.5 rounded-xl border border-[#E6D9B8] bg-[#FFF8E6] hover:border-[#4D694E] hover:bg-[#EEF3EE] text-left transition-colors"
                 >
-                  <div className="text-sm font-semibold text-zinc-900">{cat.name}</div>
-                  <div className="text-xs text-zinc-500 mt-0.5 line-clamp-1">
+                  <div className="text-sm font-semibold text-[#1E291F]">{cat.name}</div>
+                  <div className="text-xs text-[#667567] mt-0.5 line-clamp-1">
                     {cat.description || 'Explore verified products'}
                   </div>
                 </button>
               ))}
             </div>
+          </div>
+        </section>
+      )}
+
+      {/* Recently Viewed Products */}
+      {recentlyViewedProducts.length > 0 && (
+        <section className="max-w-[1360px] mx-auto px-4 sm:px-6">
+          <div className="flex items-center justify-between mb-4">
+            <KineticText
+              as="h2"
+              text="Recently Viewed"
+              italicWords={['Viewed']}
+              staggerMs={55}
+              className="text-xl font-bold text-[#1E291F]"
+            />
+            <button
+              type="button"
+              onClick={() => onNavigate('catalog', { categoryId: 'all', sellerId: 'all' })}
+              className="text-xs font-bold text-[#4D694E] hover:underline"
+            >
+              Browse More →
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            {recentlyViewedProducts.map((product) => (
+              <ProductCard key={product.id} product={product} onSelect={onSelectProduct} />
+            ))}
           </div>
         </section>
       )}

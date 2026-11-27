@@ -1,9 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft,
+  Check,
   Heart,
+  MapPin,
+  MessageCircle,
   Minus,
   Plus,
+  RotateCcw,
+  Share2,
   ShieldCheck,
   ShoppingBag,
   Star,
@@ -24,28 +28,33 @@ import { useAuth } from '../context/AuthContext';
 import { useMarketplace } from '../context/MarketplaceContext';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
+  buildWhatsAppUrl,
   computeDiscountPercent,
   effectivePrice,
   formatPkr,
   formatTimestamp,
   generateSafeId,
+  PAKISTAN_CITIES,
 } from '../lib/formatters';
+import { PRIMARY_SUPPORT_PHONE } from '../lib/seedData';
 import type { Product, Review } from '../types/marketplace';
+import { KineticText } from './KineticText';
 import { ProductCard } from './ProductCard';
 import { ProductImage } from './ProductImage';
+import { ProductImageSlides } from './ProductImageSlides';
 
 interface ProductDetailViewProps {
   product: Product;
-  onBack: () => void;
   onSelectProduct: (product: Product) => void;
+  onVisitStore: (sellerId: string) => void;
   onBuyNow: () => void;
   onOpenAuth: () => void;
 }
 
 export function ProductDetailView({
   product,
-  onBack,
   onSelectProduct,
+  onVisitStore,
   onBuyNow,
   onOpenAuth,
 }: ProductDetailViewProps) {
@@ -62,6 +71,15 @@ export function ProductDetailView({
   const [reviewComment, setReviewComment] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
+  const [deliveryCity, setDeliveryCity] = useState<string>(customerProfile?.city || 'Lahore');
+  const [copiedShare, setCopiedShare] = useState(false);
+
+  const majorHubs = ['Karachi', 'Lahore', 'Islamabad', 'Rawalpindi'];
+  const estimatedDays = majorHubs.includes(deliveryCity) ? '1–2 working days' : '3–5 working days';
+  const whatsappNumber =
+    settings.supportPhone && settings.supportPhone !== '+92 300 0000000'
+      ? settings.supportPhone
+      : PRIMARY_SUPPORT_PHONE;
 
   useEffect(() => {
     setSelectedImageIdx(0);
@@ -156,38 +174,39 @@ export function ProductDetailView({
   }
 
   return (
-    <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-8 space-y-12">
-      <button
-        type="button"
-        onClick={onBack}
-        className="inline-flex items-center gap-2 text-sm font-semibold text-zinc-600 hover:text-[#f85606]"
-      >
-        <ArrowLeft className="w-4 h-4" />
-        Back to Marketplace
-      </button>
-
+    <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-6 space-y-12">
       {/* Contiguous Purchase Module */}
-      <div className="bg-white border border-stone-200 rounded-2xl p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8">
+      <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8">
         <div className="lg:col-span-6 space-y-3">
-          <div className="aspect-[4/3] rounded-xl overflow-hidden bg-stone-100 border border-stone-200">
-            <ProductImage
-              src={product.images[selectedImageIdx] || product.images[0]}
+          <div className="aspect-[4/3] rounded-xl overflow-hidden bg-[#FFF8E6] border border-[#E6D9B8]">
+            <ProductImageSlides
+              images={product.images}
               alt={product.name}
-              className="w-full h-full object-cover"
+              categoryName={product.categoryName}
+              variant="gallery"
+              autoPlay
+              selectedIndex={selectedImageIdx}
+              onIndexChange={setSelectedImageIdx}
             />
           </div>
           {product.images.length > 1 && (
-            <div className="flex gap-2.5 overflow-x-auto">
+            <div className="flex gap-2.5 overflow-x-auto pb-1">
               {product.images.map((img, idx) => (
                 <button
                   key={idx}
                   type="button"
                   onClick={() => setSelectedImageIdx(idx)}
-                  className={`w-20 h-16 rounded-lg overflow-hidden border-2 shrink-0 ${
-                    selectedImageIdx === idx ? 'border-[#f85606]' : 'border-stone-200'
+                  aria-label={`View slide ${idx + 1}`}
+                  className={`relative w-20 h-16 rounded-lg overflow-hidden border-2 shrink-0 transition-all ${
+                    selectedImageIdx === idx
+                      ? 'border-[#4D694E] ring-1 ring-[#4D694E]'
+                      : 'border-[#E6D9B8] opacity-75 hover:opacity-100'
                   }`}
                 >
                   <ProductImage src={img} alt={`${product.name} ${idx + 1}`} className="w-full h-full object-cover" />
+                  <span className="absolute bottom-0.5 right-0.5 px-1 rounded bg-[#1E291F]/70 text-[#FFF3D5] text-[9px] font-mono tabular-nums">
+                    {idx + 1}
+                  </span>
                 </button>
               ))}
             </div>
@@ -196,7 +215,7 @@ export function ProductDetailView({
 
         <div className="lg:col-span-6 flex flex-col justify-between gap-6">
           <div className="space-y-4">
-            <div className="flex items-center gap-2 text-xs text-zinc-500">
+            <div className="flex items-center gap-2 text-xs text-[#667567]">
               <span>{product.categoryName}</span>
               <span aria-hidden="true">·</span>
               <span>{product.brand}</span>
@@ -204,12 +223,17 @@ export function ProductDetailView({
               <span className="font-mono">SKU {product.sku}</span>
             </div>
 
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-zinc-900 leading-tight [text-wrap:balance]">
-              {product.name}
-            </h1>
+            <KineticText
+              as="h1"
+              text={product.name}
+              staggerMs={42}
+              replayKey={product.id}
+              triggerOnView={false}
+              className="text-2xl sm:text-3xl font-extrabold text-[#1E291F] leading-tight [text-wrap:balance]"
+            />
 
-            <div className="flex items-center gap-3 text-sm text-zinc-600 tabular-nums">
-              <span className="inline-flex items-center gap-1 font-semibold text-zinc-900">
+            <div className="flex items-center gap-3 text-sm text-[#475648] tabular-nums">
+              <span className="inline-flex items-center gap-1 font-semibold text-[#1E291F]">
                 <Star className="w-4 h-4 text-amber-500 fill-amber-500" />
                 {(product.rating ?? 4.8).toFixed(1)}
               </span>
@@ -219,23 +243,23 @@ export function ProductDetailView({
               <span>{product.soldCount ?? 0} sold</span>
             </div>
 
-            <div className="p-4 rounded-xl bg-stone-50 border border-stone-200">
+            <div className="p-4 rounded-xl bg-[#FFF8E6] border border-[#E6D9B8]">
               <div className="flex items-baseline gap-3 tabular-nums">
-                <span className="text-3xl font-extrabold text-[#f85606]">
+                <span className="text-3xl font-extrabold text-[#4D694E]">
                   {formatPkr(finalPrice)}
                 </span>
                 {discountPct > 0 && (
                   <>
-                    <span className="text-base line-through text-zinc-400">
+                    <span className="text-base line-through text-[#8B988C]">
                       {formatPkr(product.pricePkr)}
                     </span>
-                    <span className="text-xs font-bold text-emerald-700">
+                    <span className="text-xs font-bold text-[#4D694E]">
                       Save {discountPct}%
                     </span>
                   </>
                 )}
               </div>
-              <div className="mt-1 text-xs text-zinc-600">
+              <div className="mt-1 text-xs text-[#475648]">
                 {outOfStock ? (
                   <span className="text-red-600 font-semibold">Currently out of stock</span>
                 ) : (
@@ -246,7 +270,7 @@ export function ProductDetailView({
 
             {product.sizes && product.sizes.length > 0 && (
               <div>
-                <div className="text-xs font-bold text-zinc-700 mb-2">Size / Variant</div>
+                <div className="text-xs font-bold text-[#354436] mb-2">Size / Variant</div>
                 <div className="flex flex-wrap gap-2">
                   {product.sizes.map((size) => (
                     <button
@@ -255,8 +279,8 @@ export function ProductDetailView({
                       onClick={() => setSelectedSize(size)}
                       className={`px-3.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
                         selectedSize === size
-                          ? 'border-[#f85606] bg-orange-50 text-[#f85606]'
-                          : 'border-stone-300 text-zinc-700 hover:border-zinc-400'
+                          ? 'border-[#4D694E] bg-[#EEF3EE] text-[#4D694E]'
+                          : 'border-[#D6C79E] text-[#354436] hover:border-[#4D694E]'
                       }`}
                     >
                       {size}
@@ -268,7 +292,7 @@ export function ProductDetailView({
 
             {product.colors && product.colors.length > 0 && (
               <div>
-                <div className="text-xs font-bold text-zinc-700 mb-2">Color</div>
+                <div className="text-xs font-bold text-[#354436] mb-2">Color</div>
                 <div className="flex flex-wrap gap-2">
                   {product.colors.map((color) => (
                     <button
@@ -277,8 +301,8 @@ export function ProductDetailView({
                       onClick={() => setSelectedColor(color)}
                       className={`px-3.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
                         selectedColor === color
-                          ? 'border-[#f85606] bg-orange-50 text-[#f85606]'
-                          : 'border-stone-300 text-zinc-700 hover:border-zinc-400'
+                          ? 'border-[#4D694E] bg-[#EEF3EE] text-[#4D694E]'
+                          : 'border-[#D6C79E] text-[#354436] hover:border-[#4D694E]'
                       }`}
                     >
                       {color}
@@ -288,16 +312,16 @@ export function ProductDetailView({
               </div>
             )}
 
-            <p className="text-sm text-zinc-700 leading-relaxed">{product.description}</p>
+            <p className="text-sm text-[#354436] leading-relaxed">{product.description}</p>
           </div>
 
-          <div className="space-y-4 pt-4 border-t border-stone-200">
+          <div className="space-y-4 pt-4 border-t border-[#E6D9B8]">
             <div className="flex flex-wrap items-center gap-3">
-              <div className="flex items-center border border-stone-300 rounded-xl">
+              <div className="flex items-center border border-[#D6C79E] bg-[#FFFDF7] rounded-xl">
                 <button
                   type="button"
                   onClick={() => setQty((q) => Math.max(1, q - 1))}
-                  className="p-2.5 text-zinc-700 hover:bg-stone-100 rounded-l-xl"
+                  className="p-2.5 text-[#354436] hover:bg-[#FFF8E6] rounded-l-xl"
                   aria-label="Decrease quantity"
                 >
                   <Minus className="w-4 h-4" />
@@ -306,7 +330,7 @@ export function ProductDetailView({
                 <button
                   type="button"
                   onClick={() => setQty((q) => Math.min(product.stock || 1, q + 1))}
-                  className="p-2.5 text-zinc-700 hover:bg-stone-100 rounded-r-xl"
+                  className="p-2.5 text-[#354436] hover:bg-[#FFF8E6] rounded-r-xl"
                   aria-label="Increase quantity"
                 >
                   <Plus className="w-4 h-4" />
@@ -317,7 +341,7 @@ export function ProductDetailView({
                 type="button"
                 disabled={outOfStock}
                 onClick={() => addToCart(product, qty, selectedSize, selectedColor)}
-                className="flex-1 min-w-[140px] py-3 px-5 rounded-xl bg-zinc-900 text-white text-sm font-bold hover:bg-zinc-800 disabled:bg-stone-300 flex items-center justify-center gap-2"
+                className="flex-1 min-w-[140px] py-3 px-5 rounded-xl bg-[#263627] text-[#FFF3D5] text-sm font-bold hover:bg-[#1E2B1F] disabled:bg-[#EFE4C6] disabled:text-[#8B988C] flex items-center justify-center gap-2 transition-colors"
               >
                 <ShoppingBag className="w-4 h-4" />
                 Add to Cart
@@ -330,7 +354,7 @@ export function ProductDetailView({
                   addToCart(product, qty, selectedSize, selectedColor);
                   onBuyNow();
                 }}
-                className="flex-1 min-w-[140px] py-3 px-5 rounded-xl bg-[#f85606] text-white text-sm font-bold hover:bg-[#e04a00] disabled:bg-stone-300"
+                className="flex-1 min-w-[140px] py-3 px-5 rounded-xl bg-[#4D694E] text-[#FFF3D5] text-sm font-bold hover:bg-[#3B523C] disabled:bg-[#EFE4C6] disabled:text-[#8B988C] transition-colors"
               >
                 Buy Now
               </button>
@@ -341,28 +365,100 @@ export function ProductDetailView({
                 aria-label="Toggle wishlist"
                 className={`p-3 rounded-xl border ${
                   isWishlisted
-                    ? 'border-[#f85606] bg-orange-50 text-[#f85606]'
-                    : 'border-stone-300 text-zinc-700 hover:border-[#f85606]'
+                    ? 'border-[#4D694E] bg-[#EEF3EE] text-[#4D694E]'
+                    : 'border-[#D6C79E] text-[#354436] hover:border-[#4D694E]'
                 }`}
               >
                 <Heart className={`w-5 h-5 ${isWishlisted ? 'fill-current' : ''}`} />
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const text = `${product.name} — ${formatPkr(finalPrice)} on ${settings.marketplaceName}`;
+                  navigator.clipboard?.writeText(`${text}\n${window.location.href}`).catch(() => {});
+                  setCopiedShare(true);
+                  setTimeout(() => setCopiedShare(false), 2000);
+                }}
+                aria-label="Share product"
+                className="p-3 rounded-xl border border-[#D6C79E] text-[#354436] hover:border-[#4D694E] hover:text-[#4D694E] transition-colors"
+                title="Copy product link"
+              >
+                {copiedShare ? <Check className="w-5 h-5 text-[#4D694E]" /> : <Share2 className="w-5 h-5" />}
+              </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs text-zinc-600 pt-2">
-              <div className="flex items-center gap-2">
-                <Store className="w-4 h-4 text-[#f85606] shrink-0" />
-                <span>Sold by <strong>{product.storeName}</strong></span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Truck className="w-4 h-4 text-[#f85606] shrink-0" />
-                <span>
-                  Shipping: {finalPrice * qty >= settings.freeShippingThresholdPkr ? 'Free' : formatPkr(settings.flatShippingPkr)}
+            <a
+              href={buildWhatsAppUrl(
+                whatsappNumber,
+                `Assalam-o-Alaikum! I want to ask/order "${product.name}" (Qty: ${qty}${
+                  selectedSize ? `, Size: ${selectedSize}` : ''
+                }${selectedColor ? `, Color: ${selectedColor}` : ''}) at ${formatPkr(
+                  finalPrice
+                )} from ${product.storeName} on ${settings.marketplaceName}.`
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full py-2.5 px-4 rounded-xl border border-[#C5D5C6] bg-[#EEF3EE] text-[#263627] hover:bg-[#DCE6DD] text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+            >
+              <MessageCircle className="w-4 h-4 text-[#25D366]" />
+              Order or Ask on WhatsApp ({whatsappNumber})
+            </a>
+
+            {/* Daraz-style Delivery & Service Warranty Box */}
+            <div className="rounded-xl border border-[#E6D9B8] bg-[#FFF8E6] p-4 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#E6D9B8]">
+                <div className="flex items-center gap-2 text-[#354436]">
+                  <MapPin className="w-4 h-4 text-[#4D694E] shrink-0" />
+                  <span>Deliver to:</span>
+                  <select
+                    value={deliveryCity}
+                    onChange={(e) => setDeliveryCity(e.target.value)}
+                    aria-label="Select delivery city"
+                    className="px-2 py-1 rounded-md border border-[#D6C79E] bg-[#FFFDF7] text-xs font-semibold text-[#1E291F] focus:outline-none focus:border-[#4D694E]"
+                  >
+                    {PAKISTAN_CITIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <span className="font-semibold text-[#1E291F] tabular-nums">
+                  {finalPrice * qty >= settings.freeShippingThresholdPkr
+                    ? 'Free Delivery'
+                    : formatPkr(settings.flatShippingPkr)}
                 </span>
               </div>
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-[#f85606] shrink-0" />
-                <span>COD · JazzCash · Easypaisa</span>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[#475648]">
+                <div className="flex items-center gap-2">
+                  <Truck className="w-4 h-4 text-[#4D694E] shrink-0" />
+                  <span>Est. {estimatedDays}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <RotateCcw className="w-4 h-4 text-[#4D694E] shrink-0" />
+                  <span>7 Days Easy Return</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[#4D694E] shrink-0" />
+                  <span>100% Authentic · COD</span>
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-[#E6D9B8] flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[#354436]">
+                  <Store className="w-4 h-4 text-[#4D694E] shrink-0" />
+                  <span>
+                    Sold by <strong>{product.storeName}</strong>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onVisitStore(product.sellerId)}
+                  className="text-xs font-bold text-[#4D694E] hover:underline whitespace-nowrap"
+                >
+                  Visit Store →
+                </button>
               </div>
             </div>
           </div>
@@ -371,13 +467,19 @@ export function ProductDetailView({
 
       {/* Product Reviews */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        <div className="lg:col-span-5 bg-white border border-stone-200 rounded-2xl p-6 h-fit">
-          <h2 className="text-lg font-bold text-zinc-900 mb-1">Write a Review</h2>
-          <p className="text-xs text-zinc-500 mb-4">Share feedback for other Zenvora shoppers.</p>
+        <div className="lg:col-span-5 bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 h-fit">
+          <KineticText
+            as="h2"
+            text="Write a Review"
+            italicWords={['Review']}
+            staggerMs={45}
+            className="text-lg font-bold text-[#1E291F] mb-1"
+          />
+          <p className="text-xs text-[#667567] mb-4">Share feedback for other Zenvora shoppers.</p>
 
           <form onSubmit={handleReviewSubmit} className="space-y-3.5">
             <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Rating</label>
+              <label className="block text-xs font-semibold text-[#354436] mb-1">Rating</label>
               <div className="flex gap-1.5">
                 {[1, 2, 3, 4, 5].map((n) => (
                   <button
@@ -387,7 +489,7 @@ export function ProductDetailView({
                     className={`px-3 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1 ${
                       reviewRating >= n
                         ? 'border-amber-400 bg-amber-50 text-amber-800'
-                        : 'border-stone-200 text-zinc-500'
+                        : 'border-[#E6D9B8] text-[#667567]'
                     }`}
                   >
                     {n} <Star className="w-3 h-3 fill-current" />
@@ -397,25 +499,25 @@ export function ProductDetailView({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Headline</label>
+              <label className="block text-xs font-semibold text-[#354436] mb-1">Headline</label>
               <input
                 type="text"
                 value={reviewTitle}
                 onChange={(e) => setReviewTitle(e.target.value)}
                 placeholder="Summary of your experience"
-                className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm"
+                className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-sm focus:outline-none focus:border-[#4D694E]"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Comment</label>
+              <label className="block text-xs font-semibold text-[#354436] mb-1">Comment</label>
               <textarea
                 rows={3}
                 required
                 value={reviewComment}
                 onChange={(e) => setReviewComment(e.target.value)}
                 placeholder="Quality, delivery speed, and packaging..."
-                className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm"
+                className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-sm focus:outline-none focus:border-[#4D694E]"
               />
             </div>
 
@@ -424,27 +526,31 @@ export function ProductDetailView({
             <button
               type="submit"
               disabled={submittingReview}
-              className="w-full py-2.5 rounded-xl bg-zinc-900 text-white text-sm font-semibold hover:bg-[#f85606] disabled:opacity-60 transition-colors"
+              className="w-full py-2.5 rounded-xl bg-[#263627] text-[#FFF3D5] text-sm font-semibold hover:bg-[#4D694E] disabled:opacity-60 transition-colors"
             >
               {submittingReview ? 'Submitting...' : firebaseUser ? 'Publish Review' : 'Sign In to Review'}
             </button>
           </form>
         </div>
 
-        <div className="lg:col-span-7 bg-white border border-stone-200 rounded-2xl p-6">
-          <h2 className="text-lg font-bold text-zinc-900 mb-4">
-            Customer Reviews ({reviews.length})
-          </h2>
+        <div className="lg:col-span-7 bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6">
+          <KineticText
+            as="h2"
+            text={`Customer Reviews (${reviews.length})`}
+            italicWords={['Reviews']}
+            staggerMs={45}
+            className="text-lg font-bold text-[#1E291F] mb-4"
+          />
           {reviews.length === 0 ? (
-            <p className="text-sm text-zinc-500">
+            <p className="text-sm text-[#667567]">
               No written reviews yet. Be the first verified customer to review this item.
             </p>
           ) : (
             <div className="space-y-4">
               {reviews.map((rev) => (
-                <div key={rev.id} className="pb-4 border-b border-stone-100 last:border-b-0">
-                  <div className="flex items-center justify-between text-xs text-zinc-500 mb-1">
-                    <span className="font-semibold text-zinc-900">{rev.customerName}</span>
+                <div key={rev.id} className="pb-4 border-b border-[#EFE4C6] last:border-b-0">
+                  <div className="flex items-center justify-between text-xs text-[#667567] mb-1">
+                    <span className="font-semibold text-[#1E291F]">{rev.customerName}</span>
                     <span>{formatTimestamp(rev.createdAt)}</span>
                   </div>
                   <div className="flex items-center gap-1 text-amber-500 mb-1.5">
@@ -452,8 +558,8 @@ export function ProductDetailView({
                       <Star key={idx} className="w-3.5 h-3.5 fill-current" />
                     ))}
                   </div>
-                  {rev.title && <h4 className="text-sm font-semibold text-zinc-900">{rev.title}</h4>}
-                  <p className="text-sm text-zinc-600 mt-0.5">{rev.comment}</p>
+                  {rev.title && <h4 className="text-sm font-semibold text-[#1E291F]">{rev.title}</h4>}
+                  <p className="text-sm text-[#475648] mt-0.5">{rev.comment}</p>
                 </div>
               ))}
             </div>
@@ -464,7 +570,13 @@ export function ProductDetailView({
       {/* Related Products */}
       {relatedProducts.length > 0 && (
         <section>
-          <h2 className="text-xl font-bold text-zinc-900 mb-5">Related Products</h2>
+          <KineticText
+            as="h2"
+            text="Related Products"
+            italicWords={['Related']}
+            staggerMs={50}
+            className="text-xl font-bold text-[#1E291F] mb-5"
+          />
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
             {relatedProducts.map((item) => (
               <ProductCard key={item.id} product={item} onSelect={onSelectProduct} />

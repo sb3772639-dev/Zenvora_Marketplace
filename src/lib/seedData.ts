@@ -3,14 +3,20 @@ import { CATALOG_IMAGES } from '../assets/catalogImages';
 import type { Banner, Category, Coupon, Product, Storefront } from '../types/marketplace';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
+export const PRIMARY_SUPPORT_PHONE = '03181026110';
+export const SECONDARY_SUPPORT_PHONE = '03173711436';
+
 export const DEFAULT_PLATFORM_SETTINGS = {
   marketplaceName: 'Zenvora Marketplace',
   supportEmail: 'support@zenvora.pk',
-  supportPhone: '+92 300 0000000',
+  supportPhone: PRIMARY_SUPPORT_PHONE,
   currency: 'PKR' as const,
   defaultCommissionPercent: 10,
   flatShippingPkr: 250,
   freeShippingThresholdPkr: 5000,
+  bykeaFeePkr: 300,
+  indriveFeePkr: 350,
+  yangoFeePkr: 350,
   codEnabled: true,
   sellerRegistrationOpen: true,
   requireProductApproval: false,
@@ -261,7 +267,7 @@ export const SEED_PRODUCTS: Product[] = [
     pricePkr: 6800,
     discountPricePkr: 5200,
     stock: 38,
-    images: [CATALOG_IMAGES.hero],
+    images: [CATALOG_IMAGES.folio],
     sizes: ['14-inch', '16-inch'],
     colors: ['Natural Saddle', 'Cognac'],
     rating: 4.7,

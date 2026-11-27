@@ -229,8 +229,12 @@ async function startServer() {
         quantity?: number;
       }>;
       commissionRatePercent?: number;
+      deliveryMethod?: 'standard' | 'bykea' | 'indrive' | 'yango';
       flatShippingPkr?: number;
       freeShippingThresholdPkr?: number;
+      bykeaFeePkr?: number;
+      indriveFeePkr?: number;
+      yangoFeePkr?: number;
       discountPkr?: number;
     };
 
@@ -239,22 +243,39 @@ async function startServer() {
       return;
     }
 
-    const commissionRate =
-      typeof body.commissionRatePercent === 'number' &&
-      body.commissionRatePercent >= 0 &&
-      body.commissionRatePercent <= 50
-        ? body.commissionRatePercent
-        : 10;
+    // Enforce strict 10% platform commission on every sale
+    const commissionRate = 10;
+
+    const deliveryMethod =
+      body.deliveryMethod === 'bykea' ||
+      body.deliveryMethod === 'indrive' ||
+      body.deliveryMethod === 'yango' ||
+      body.deliveryMethod === 'standard'
+        ? body.deliveryMethod
+        : 'standard';
 
     const flatShipping =
-      typeof body.flatShippingPkr === 'number' && body.flatShippingPkr >= 0
-        ? body.flatShippingPkr
+      typeof body.flatShippingPkr === 'number' && body.flatShippingPkr >= 0 && body.flatShippingPkr <= 10000
+        ? Math.round(body.flatShippingPkr)
         : 250;
 
     const freeThreshold =
       typeof body.freeShippingThresholdPkr === 'number' && body.freeShippingThresholdPkr >= 0
         ? body.freeShippingThresholdPkr
         : 5000;
+
+    const bykeaFee =
+      typeof body.bykeaFeePkr === 'number' && body.bykeaFeePkr >= 0 && body.bykeaFeePkr <= 10000
+        ? Math.round(body.bykeaFeePkr)
+        : 300;
+    const indriveFee =
+      typeof body.indriveFeePkr === 'number' && body.indriveFeePkr >= 0 && body.indriveFeePkr <= 10000
+        ? Math.round(body.indriveFeePkr)
+        : 350;
+    const yangoFee =
+      typeof body.yangoFeePkr === 'number' && body.yangoFeePkr >= 0 && body.yangoFeePkr <= 10000
+        ? Math.round(body.yangoFeePkr)
+        : 350;
 
     const sellerBuckets = new Map<string, number>();
     let subtotalPkr = 0;
@@ -283,7 +304,17 @@ async function startServer() {
         ? Math.min(Math.round(body.discountPkr), subtotalPkr)
         : 0;
 
-    const shippingPkr = subtotalPkr >= freeThreshold ? 0 : flatShipping;
+    const shippingPkr =
+      deliveryMethod === 'bykea'
+        ? bykeaFee
+        : deliveryMethod === 'indrive'
+        ? indriveFee
+        : deliveryMethod === 'yango'
+        ? yangoFee
+        : subtotalPkr >= freeThreshold
+        ? 0
+        : flatShipping;
+
     const totalPkr = Math.max(0, subtotalPkr - discountPkr + shippingPkr);
 
     const sellerSplits = Array.from(sellerBuckets.entries()).map(([sellerId, sellerSubtotal]) => {
@@ -302,6 +333,7 @@ async function startServer() {
       subtotalPkr,
       discountPkr,
       shippingPkr,
+      deliveryMethod,
       totalPkr,
       commissionRate,
       sellerSplits,

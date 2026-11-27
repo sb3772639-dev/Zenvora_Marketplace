@@ -18,12 +18,24 @@ import { useAuth } from '../context/AuthContext';
 import { useMarketplace } from '../context/MarketplaceContext';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
+  DELIVERY_OPTIONS,
+  generateDeliveryPin,
+  getDeliveryFeePkr,
+  getDeliveryOptionMeta,
+} from '../lib/deliveryPartners';
+import {
   formatPkr,
   generateSafeId,
   PAKISTAN_CITIES,
 } from '../lib/formatters';
 import { seedDevelopmentMarketplace } from '../lib/seedData';
-import type { AppView, CartItem, OrderItemSnapshot, PaymentMethod } from '../types/marketplace';
+import type {
+  AppView,
+  CartItem,
+  DeliveryMethod,
+  OrderItemSnapshot,
+  PaymentMethod,
+} from '../types/marketplace';
 
 interface CheckoutViewProps {
   onNavigate: (view: AppView) => void;
@@ -42,6 +54,8 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
     cartDiscountPkr,
     cartShippingPkr,
     cartTotalPkr,
+    deliveryMethod,
+    setDeliveryMethod,
     clearCart,
     refreshPublicCatalog,
   } = useMarketplace();
@@ -60,6 +74,9 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
   const [completedOrder, setCompletedOrder] = useState<{
     orderNumber: string;
     totalPkr: number;
+    shippingPkr: number;
+    deliveryLabel: string;
+    deliveryPin: string;
     method: PaymentMethod;
     subOrderCount: number;
     gatewayForm?: { actionUrl: string; fields: Record<string, string> };
@@ -85,16 +102,16 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
   if (!firebaseUser) {
     return (
       <div className="max-w-xl mx-auto px-4 py-16 text-center">
-        <div className="bg-white border border-stone-200 rounded-2xl p-8 space-y-4">
-          <Lock className="w-10 h-10 text-[#f85606] mx-auto" />
-          <h1 className="text-xl font-bold text-zinc-900">Sign in to complete checkout</h1>
-          <p className="text-sm text-zinc-600">
+        <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-8 space-y-4">
+          <Lock className="w-10 h-10 text-[#4D694E] mx-auto" />
+          <h1 className="text-xl font-bold text-[#1E291F]">Sign in to complete checkout</h1>
+          <p className="text-sm text-[#475648]">
             Please sign in with your verified account so we can save your order history and tracking updates.
           </p>
           <button
             type="button"
             onClick={onOpenAuth}
-            className="px-6 py-3 rounded-xl bg-[#f85606] text-white text-sm font-bold hover:bg-[#e04a00]"
+            className="px-6 py-3 rounded-xl bg-[#4D694E] text-[#FFF3D5] text-sm font-bold hover:bg-[#3B523C] transition-colors"
           >
             Sign In / Create Account
           </button>
@@ -106,44 +123,64 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
   if (completedOrder) {
     return (
       <div className="max-w-2xl mx-auto px-4 py-12">
-        <div className="bg-white border border-stone-200 rounded-2xl p-8 space-y-5">
+        <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-8 space-y-5">
           <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-700 flex items-center justify-center">
             <CheckCircle2 className="w-6 h-6" />
           </div>
           <div>
             <div className="text-xs font-semibold text-emerald-700 mb-1">Order Recorded</div>
-            <h1 className="text-2xl font-extrabold text-zinc-900">
+            <h1 className="text-2xl font-extrabold text-[#1E291F]">
               Order #{completedOrder.orderNumber} Confirmed
             </h1>
-            <p className="text-sm text-zinc-600 mt-1">
+            <p className="text-sm text-[#475648] mt-1">
               Split across {completedOrder.subOrderCount} seller fulfillment order
               {completedOrder.subOrderCount === 1 ? '' : 's'}. Total:{' '}
-              <strong className="tabular-nums">{formatPkr(completedOrder.totalPkr)}</strong>.
+              <strong className="tabular-nums text-[#1E291F]">{formatPkr(completedOrder.totalPkr)}</strong>.
             </p>
           </div>
 
+          <div className="p-4 rounded-xl bg-[#EEF3EE] border border-[#C5D5C6] grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div>
+              <div className="text-[#475648]">Delivery Service</div>
+              <div className="font-bold text-[#1E291F] mt-0.5">{completedOrder.deliveryLabel}</div>
+            </div>
+            <div>
+              <div className="text-[#475648]">Delivery Charges</div>
+              <div className="font-bold text-[#4D694E] mt-0.5 tabular-nums">
+                {completedOrder.shippingPkr === 0 ? 'Free' : formatPkr(completedOrder.shippingPkr)}
+              </div>
+            </div>
+            <div>
+              <div className="text-[#475648]">Parcel Handoff PIN</div>
+              <div className="font-mono font-extrabold text-[#1E291F] mt-0.5">
+                {completedOrder.deliveryPin}
+              </div>
+            </div>
+          </div>
+
           {completedOrder.method === 'cod' ? (
-            <div className="p-4 rounded-xl bg-stone-50 border border-stone-200 text-sm text-zinc-700">
+            <div className="p-4 rounded-xl bg-[#FFF8E6] border border-[#E6D9B8] text-sm text-[#354436]">
               <strong>Cash on Delivery:</strong> Payment status is <em>Pending Collection</em>.
-              Please keep {formatPkr(completedOrder.totalPkr)} ready when the courier arrives.
+              Please keep {formatPkr(completedOrder.totalPkr)} ready and share PIN{' '}
+              <strong className="font-mono">{completedOrder.deliveryPin}</strong> when the rider arrives.
             </div>
           ) : completedOrder.gatewayForm ? (
             <form
               action={completedOrder.gatewayForm.actionUrl}
               method="POST"
-              className="p-4 rounded-xl bg-orange-50 border border-orange-200 space-y-3"
+              className="p-4 rounded-xl bg-[#EEF3EE] border border-[#C5D5C6] space-y-3"
             >
               {Object.entries(completedOrder.gatewayForm.fields).map(([k, v]) => (
                 <input key={k} type="hidden" name={k} value={v} />
               ))}
-              <p className="text-sm text-zinc-800">
+              <p className="text-sm text-[#1E291F]">
                 Your order is awaiting gateway verification. Proceed to the official{' '}
                 <strong>{completedOrder.method === 'jazzcash' ? 'JazzCash' : 'Easypaisa'}</strong>{' '}
                 hosted checkout to complete payment.
               </p>
               <button
                 type="submit"
-                className="px-5 py-2.5 rounded-xl bg-[#f85606] text-white text-sm font-bold hover:bg-[#e04a00]"
+                className="px-5 py-2.5 rounded-xl bg-[#4D694E] text-[#FFF3D5] text-sm font-bold hover:bg-[#3B523C] transition-colors"
               >
                 Continue to {completedOrder.method === 'jazzcash' ? 'JazzCash' : 'Easypaisa'} Checkout
               </button>
@@ -154,14 +191,14 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
             <button
               type="button"
               onClick={() => onNavigate('account')}
-              className="px-5 py-2.5 rounded-xl bg-zinc-900 text-white text-sm font-semibold hover:bg-zinc-800"
+              className="px-5 py-2.5 rounded-xl bg-[#263627] text-[#FFF3D5] text-sm font-semibold hover:bg-[#1E2B1F] transition-colors"
             >
               View Order History
             </button>
             <button
               type="button"
               onClick={() => onNavigate('home')}
-              className="px-5 py-2.5 rounded-xl border border-stone-300 text-sm font-semibold text-zinc-800 hover:border-[#f85606]"
+              className="px-5 py-2.5 rounded-xl border border-[#D6C79E] bg-[#FFFDF7] text-sm font-semibold text-[#354436] hover:border-[#4D694E] hover:text-[#4D694E] transition-colors"
             >
               Continue Shopping
             </button>
@@ -174,13 +211,13 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
   if (cart.length === 0) {
     return (
       <div className="max-w-xl mx-auto px-4 py-16 text-center">
-        <div className="bg-white border border-stone-200 rounded-2xl p-8 space-y-4">
-          <h1 className="text-xl font-bold text-zinc-900">Your cart is empty</h1>
-          <p className="text-sm text-zinc-600">Add products from the marketplace before checking out.</p>
+        <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-8 space-y-4">
+          <h1 className="text-xl font-bold text-[#1E291F]">Your cart is empty</h1>
+          <p className="text-sm text-[#475648]">Add products from the marketplace before checking out.</p>
           <button
             type="button"
             onClick={() => onNavigate('catalog')}
-            className="px-6 py-3 rounded-xl bg-[#f85606] text-white text-sm font-bold"
+            className="px-6 py-3 rounded-xl bg-[#4D694E] text-[#FFF3D5] text-sm font-bold hover:bg-[#3B523C] transition-colors"
           >
             Browse Products
           </button>
@@ -240,9 +277,13 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
             unitPricePkr: c.unitPricePkr,
             quantity: c.quantity,
           })),
-          commissionRatePercent: settings.defaultCommissionPercent,
+          commissionRatePercent: 10,
+          deliveryMethod,
           flatShippingPkr: settings.flatShippingPkr,
           freeShippingThresholdPkr: settings.freeShippingThresholdPkr,
+          bykeaFeePkr: settings.bykeaFeePkr ?? 300,
+          indriveFeePkr: settings.indriveFeePkr ?? 350,
+          yangoFeePkr: settings.yangoFeePkr ?? 350,
           discountPkr: cartDiscountPkr,
         }),
       });
@@ -252,6 +293,7 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
         subtotalPkr: number;
         discountPkr: number;
         shippingPkr: number;
+        deliveryMethod: DeliveryMethod;
         totalPkr: number;
         commissionRate: number;
         sellerSplits: Array<{
@@ -281,6 +323,8 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
       const now = serverTimestamp();
       const orderId = generateSafeId('ord');
       const orderNumber = `ZV${Date.now().toString().slice(-7)}`;
+      const deliveryPin = generateDeliveryPin();
+      const deliveryMeta = getDeliveryOptionMeta(calcJson.deliveryMethod || deliveryMethod);
       const initialPaymentStatus = paymentMethod === 'cod' ? 'pending' : 'awaiting_verification';
 
       for (const item of cart) {
@@ -323,6 +367,9 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
         shippingCity: city.slice(0, 64),
         shippingAddress: address.trim().slice(0, 300),
         postalCode: postalCode.trim().slice(0, 16),
+        deliveryMethod: calcJson.deliveryMethod || deliveryMethod,
+        deliveryLabel: deliveryMeta.name.slice(0, 80),
+        deliveryPin,
         paymentMethod,
         paymentStatus: initialPaymentStatus,
         paymentRef: `${paymentMethod.toUpperCase()}-${orderNumber}`,
@@ -370,6 +417,10 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
           paymentMethod,
           paymentStatus: initialPaymentStatus,
           status: 'pending',
+          deliveryMethod: calcJson.deliveryMethod || deliveryMethod,
+          deliveryFeePkr: calcJson.shippingPkr,
+          deliveryPin,
+          courier: deliveryMeta.courierLabel,
           createdAt: now,
           updatedAt: now,
         });
@@ -533,6 +584,9 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
       setCompletedOrder({
         orderNumber,
         totalPkr: calcJson.totalPkr,
+        shippingPkr: calcJson.shippingPkr,
+        deliveryLabel: deliveryMeta.name,
+        deliveryPin,
         method: paymentMethod,
         subOrderCount: sellerGroups.length,
         gatewayForm,
@@ -546,14 +600,14 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
 
   return (
     <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8">
-      <h1 className="text-2xl font-extrabold text-zinc-900 mb-6">Multi-Vendor Checkout</h1>
+      <h1 className="text-2xl font-extrabold text-[#1E291F] mb-6">Multi-Vendor Checkout</h1>
 
       <form onSubmit={handlePlaceOrder} className="grid grid-cols-1 lg:grid-cols-12 gap-8">
         <div className="lg:col-span-7 space-y-6">
           {/* Saved Address Quick Fill */}
           {customerProfile?.savedAddresses && customerProfile.savedAddresses.length > 0 && (
-            <div className="bg-white border border-stone-200 rounded-2xl p-5">
-              <div className="text-xs font-bold text-zinc-700 mb-2">Saved Addresses</div>
+            <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-5">
+              <div className="text-xs font-bold text-[#354436] mb-2">Saved Addresses</div>
               <div className="flex flex-wrap gap-2">
                 {customerProfile.savedAddresses.map((addr) => (
                   <button
@@ -566,7 +620,7 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
                       setAddress(addr.address);
                       setPostalCode(addr.postalCode);
                     }}
-                    className="px-3 py-1.5 rounded-lg border border-stone-300 text-xs font-medium hover:border-[#f85606]"
+                    className="px-3 py-1.5 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-xs font-medium text-[#1E291F] hover:border-[#4D694E] hover:bg-[#EEF3EE] transition-colors"
                   >
                     {addr.label} · {addr.city}
                   </button>
@@ -576,53 +630,53 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
           )}
 
           {/* Shipping Information */}
-          <div className="bg-white border border-stone-200 rounded-2xl p-6 space-y-4">
-            <h2 className="text-base font-bold text-zinc-900 flex items-center gap-2">
-              <Truck className="w-4 h-4 text-[#f85606]" />
+          <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 space-y-4">
+            <h2 className="text-base font-bold text-[#1E291F] flex items-center gap-2">
+              <Truck className="w-4 h-4 text-[#4D694E]" />
               Delivery Details (Pakistan)
             </h2>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Full Name</label>
+                <label className="block text-xs font-semibold text-[#354436] mb-1">Full Name</label>
                 <input
                   type="text"
                   required
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-stone-300 text-sm"
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm focus:outline-none focus:border-[#4D694E]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Phone Number</label>
+                <label className="block text-xs font-semibold text-[#354436] mb-1">Phone Number</label>
                 <input
                   type="tel"
                   required
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   placeholder="0300-1234567"
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-stone-300 text-sm"
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] placeholder:text-[#8B988C] text-sm focus:outline-none focus:border-[#4D694E]"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Email</label>
+                <label className="block text-xs font-semibold text-[#354436] mb-1">Email</label>
                 <input
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-stone-300 text-sm"
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm focus:outline-none focus:border-[#4D694E]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">City</label>
+                <label className="block text-xs font-semibold text-[#354436] mb-1">City</label>
                 <select
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-stone-300 bg-white text-sm"
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm focus:outline-none focus:border-[#4D694E]"
                 >
                   {PAKISTAN_CITIES.map((c) => (
                     <option key={c} value={c}>
@@ -634,33 +688,83 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Complete Street Address</label>
+              <label className="block text-xs font-semibold text-[#354436] mb-1">Complete Street Address</label>
               <textarea
                 rows={2}
                 required
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
                 placeholder="House / Street / Block / Sector / Landmark"
-                className="w-full px-3.5 py-2 rounded-lg border border-stone-300 text-sm"
+                className="w-full px-3.5 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] placeholder:text-[#8B988C] text-sm focus:outline-none focus:border-[#4D694E]"
               />
             </div>
 
             <div className="w-48">
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Postal Code</label>
+              <label className="block text-xs font-semibold text-[#354436] mb-1">Postal Code</label>
               <input
                 type="text"
                 value={postalCode}
                 onChange={(e) => setPostalCode(e.target.value)}
                 placeholder="54000"
-                className="w-full px-3.5 py-2 rounded-lg border border-stone-300 text-sm font-mono"
+                className="w-full px-3.5 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] placeholder:text-[#8B988C] text-sm font-mono focus:outline-none focus:border-[#4D694E]"
               />
             </div>
           </div>
 
+          {/* Delivery & Rider Service Selection */}
+          <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 space-y-4">
+            <div>
+              <h2 className="text-base font-bold text-[#1E291F] flex items-center gap-2">
+                <Truck className="w-4 h-4 text-[#4D694E]" />
+                Delivery Partner & Rider Charges
+              </h2>
+              <p className="text-xs text-[#667567] mt-1">
+                Choose a local rider (Bykea, InDrive, Yango) or nationwide courier to deliver your parcel.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {DELIVERY_OPTIONS.map((opt) => {
+                const fee = getDeliveryFeePkr(opt.id, cartSubtotalPkr, settings);
+                const selected = deliveryMethod === opt.id;
+                return (
+                  <label
+                    key={opt.id}
+                    className={`block p-3.5 rounded-xl border cursor-pointer transition-colors ${
+                      selected
+                        ? 'border-[#4D694E] bg-[#EEF3EE]'
+                        : 'border-[#E6D9B8] bg-[#FFFDF7] hover:border-[#B8CAB9]'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2.5">
+                        <input
+                          type="radio"
+                          name="deliveryMethod"
+                          checked={selected}
+                          onChange={() => setDeliveryMethod(opt.id)}
+                          className="accent-[#4D694E] mt-1"
+                        />
+                        <div>
+                          <div className="text-sm font-bold text-[#1E291F]">{opt.name}</div>
+                          <div className="text-[11px] font-semibold text-[#4D694E] mt-0.5">{opt.eta}</div>
+                          <div className="text-[11px] text-[#667567] mt-0.5">{opt.description}</div>
+                        </div>
+                      </div>
+                      <span className="text-xs font-extrabold text-[#1E291F] tabular-nums shrink-0">
+                        {fee === 0 ? 'Free' : formatPkr(fee)}
+                      </span>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Payment Method Selection */}
-          <div className="bg-white border border-stone-200 rounded-2xl p-6 space-y-4">
-            <h2 className="text-base font-bold text-zinc-900 flex items-center gap-2">
-              <CreditCard className="w-4 h-4 text-[#f85606]" />
+          <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 space-y-4">
+            <h2 className="text-base font-bold text-[#1E291F] flex items-center gap-2">
+              <CreditCard className="w-4 h-4 text-[#4D694E]" />
               Payment Method
             </h2>
 
@@ -668,8 +772,8 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
               <label
                 className={`block p-4 rounded-xl border cursor-pointer transition-colors ${
                   paymentMethod === 'cod'
-                    ? 'border-[#f85606] bg-orange-50/40'
-                    : 'border-stone-200 hover:border-stone-300'
+                    ? 'border-[#4D694E] bg-[#EEF3EE]'
+                    : 'border-[#E6D9B8] hover:border-[#B8CAB9]'
                 }`}
               >
                 <div className="flex items-center justify-between">
@@ -680,15 +784,16 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
                       checked={paymentMethod === 'cod'}
                       disabled={!settings.codEnabled}
                       onChange={() => setPaymentMethod('cod')}
+                      className="accent-[#4D694E]"
                     />
                     <div>
-                      <div className="text-sm font-bold text-zinc-900">Cash on Delivery (COD)</div>
-                      <div className="text-xs text-zinc-500">
+                      <div className="text-sm font-bold text-[#1E291F]">Cash on Delivery (COD)</div>
+                      <div className="text-xs text-[#667567]">
                         Pay in PKR upon parcel inspection at your doorstep.
                       </div>
                     </div>
                   </div>
-                  <span className="text-xs font-semibold text-emerald-700">
+                  <span className="text-xs font-semibold text-[#4D694E]">
                     {settings.codEnabled ? 'Available' : 'Disabled'}
                   </span>
                 </div>
@@ -696,11 +801,11 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
 
               <label
                 className={`block p-4 rounded-xl border transition-colors ${
-                  !jcConfigured ? 'opacity-75 bg-stone-50' : 'cursor-pointer'
+                  !jcConfigured ? 'opacity-75 bg-[#FFF8E6]' : 'cursor-pointer'
                 } ${
                   paymentMethod === 'jazzcash'
-                    ? 'border-[#f85606] bg-orange-50/40'
-                    : 'border-stone-200'
+                    ? 'border-[#4D694E] bg-[#EEF3EE]'
+                    : 'border-[#E6D9B8] hover:border-[#B8CAB9]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -711,17 +816,18 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
                       checked={paymentMethod === 'jazzcash'}
                       disabled={!jcConfigured || !settings.jazzcashEnabled}
                       onChange={() => setPaymentMethod('jazzcash')}
+                      className="accent-[#4D694E]"
                     />
                     <div>
-                      <div className="text-sm font-bold text-zinc-900">JazzCash Mobile Account / Wallet</div>
-                      <div className="text-xs text-zinc-500">
+                      <div className="text-sm font-bold text-[#1E291F]">JazzCash Mobile Account / Wallet</div>
+                      <div className="text-xs text-[#667567]">
                         {jcConfigured
                           ? `Server-signed hosted checkout (${paymentProviders?.jazzcash.env})`
                           : 'Disabled: requires JAZZCASH_MERCHANT_ID, JAZZCASH_PASSWORD & JAZZCASH_INTEGRITY_SALT in server secrets.'}
                       </div>
                     </div>
                   </div>
-                  <span className={`text-xs font-semibold shrink-0 ${jcConfigured ? 'text-emerald-700' : 'text-zinc-500'}`}>
+                  <span className={`text-xs font-semibold shrink-0 ${jcConfigured ? 'text-[#4D694E]' : 'text-[#667567]'}`}>
                     {jcConfigured ? 'Sandbox Ready' : 'Credentials Needed'}
                   </span>
                 </div>
@@ -729,11 +835,11 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
 
               <label
                 className={`block p-4 rounded-xl border transition-colors ${
-                  !epConfigured ? 'opacity-75 bg-stone-50' : 'cursor-pointer'
+                  !epConfigured ? 'opacity-75 bg-[#FFF8E6]' : 'cursor-pointer'
                 } ${
                   paymentMethod === 'easypaisa'
-                    ? 'border-[#f85606] bg-orange-50/40'
-                    : 'border-stone-200'
+                    ? 'border-[#4D694E] bg-[#EEF3EE]'
+                    : 'border-[#E6D9B8] hover:border-[#B8CAB9]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -744,17 +850,18 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
                       checked={paymentMethod === 'easypaisa'}
                       disabled={!epConfigured || !settings.easypaisaEnabled}
                       onChange={() => setPaymentMethod('easypaisa')}
+                      className="accent-[#4D694E]"
                     />
                     <div>
-                      <div className="text-sm font-bold text-zinc-900">Easypaisa Online Checkout</div>
-                      <div className="text-xs text-zinc-500">
+                      <div className="text-sm font-bold text-[#1E291F]">Easypaisa Online Checkout</div>
+                      <div className="text-xs text-[#667567]">
                         {epConfigured
                           ? `Encrypted merchant checkout (${paymentProviders?.easypaisa.env})`
                           : 'Disabled: requires EASYPAISA_STORE_ID & EASYPAISA_HASH_KEY in server secrets.'}
                       </div>
                     </div>
                   </div>
-                  <span className={`text-xs font-semibold shrink-0 ${epConfigured ? 'text-emerald-700' : 'text-zinc-500'}`}>
+                  <span className={`text-xs font-semibold shrink-0 ${epConfigured ? 'text-[#4D694E]' : 'text-[#667567]'}`}>
                     {epConfigured ? 'Sandbox Ready' : 'Credentials Needed'}
                   </span>
                 </div>
@@ -765,27 +872,27 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
 
         {/* Summary & Seller Suborders Breakdown */}
         <div className="lg:col-span-5 space-y-5">
-          <div className="bg-white border border-stone-200 rounded-2xl p-6 space-y-4">
-            <h2 className="text-base font-bold text-zinc-900">
+          <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 space-y-4">
+            <h2 className="text-base font-bold text-[#1E291F]">
               Order Summary ({sellerGroups.length} Seller Package{sellerGroups.length === 1 ? '' : 's'})
             </h2>
 
             <div className="space-y-4 max-h-80 overflow-y-auto pr-1">
               {sellerGroups.map((group) => (
-                <div key={group.sellerId} className="p-3 rounded-xl bg-stone-50 border border-stone-200 space-y-2">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-800">
-                    <Store className="w-3.5 h-3.5 text-[#f85606]" />
+                <div key={group.sellerId} className="p-3 rounded-xl bg-[#FFF8E6] border border-[#E6D9B8] space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-[#1E291F]">
+                    <Store className="w-3.5 h-3.5 text-[#4D694E]" />
                     {group.storeName}
                   </div>
                   {group.items.map((item) => (
                     <div
                       key={`${item.productId}-${item.selectedSize || ''}-${item.selectedColor || ''}`}
-                      className="flex justify-between gap-2 text-xs text-zinc-700"
+                      className="flex justify-between gap-2 text-xs text-[#354436]"
                     >
                       <span className="truncate">
                         {item.quantity}x {item.name}
                       </span>
-                      <span className="font-semibold tabular-nums shrink-0">
+                      <span className="font-semibold tabular-nums shrink-0 text-[#1E291F]">
                         {formatPkr(item.unitPricePkr * item.quantity)}
                       </span>
                     </div>
@@ -794,24 +901,24 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
               ))}
             </div>
 
-            <div className="space-y-2 pt-3 border-t border-stone-200 text-sm tabular-nums">
-              <div className="flex justify-between text-zinc-600">
+            <div className="space-y-2 pt-3 border-t border-[#E6D9B8] text-sm tabular-nums">
+              <div className="flex justify-between text-[#475648]">
                 <span>Subtotal</span>
                 <span>{formatPkr(cartSubtotalPkr)}</span>
               </div>
               {cartDiscountPkr > 0 && (
-                <div className="flex justify-between text-emerald-700">
+                <div className="flex justify-between text-[#4D694E] font-medium">
                   <span>Promo ({appliedCoupon?.code})</span>
                   <span>-{formatPkr(cartDiscountPkr)}</span>
                 </div>
               )}
-              <div className="flex justify-between text-zinc-600">
-                <span>Shipping</span>
+              <div className="flex justify-between text-[#475648]">
+                <span>Delivery Charges ({getDeliveryOptionMeta(deliveryMethod).courierLabel})</span>
                 <span>{cartShippingPkr === 0 ? 'Free' : formatPkr(cartShippingPkr)}</span>
               </div>
-              <div className="flex justify-between text-base font-extrabold text-zinc-900 pt-2 border-t border-stone-200">
+              <div className="flex justify-between text-base font-extrabold text-[#1E291F] pt-2 border-t border-[#E6D9B8]">
                 <span>Grand Total</span>
-                <span className="text-[#f85606]">{formatPkr(cartTotalPkr)}</span>
+                <span className="text-[#4D694E]">{formatPkr(cartTotalPkr)}</span>
               </div>
             </div>
 
@@ -825,13 +932,13 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
             <button
               type="submit"
               disabled={placingOrder}
-              className="w-full py-3.5 rounded-xl bg-[#f85606] text-white text-sm font-bold hover:bg-[#e04a00] disabled:opacity-60 transition-colors"
+              className="w-full py-3.5 rounded-xl bg-[#4D694E] text-[#FFF3D5] text-sm font-bold hover:bg-[#3B523C] disabled:opacity-60 transition-colors"
             >
               {placingOrder ? 'Processing Order...' : `Confirm Order · ${formatPkr(cartTotalPkr)}`}
             </button>
 
-            <div className="flex items-center justify-center gap-2 text-xs text-zinc-500">
-              <ShieldCheck className="w-4 h-4 text-emerald-600" />
+            <div className="flex items-center justify-center gap-2 text-xs text-[#667567]">
+              <ShieldCheck className="w-4 h-4 text-[#4D694E]" />
               Server-verified totals & isolated seller suborders
             </div>
           </div>

@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { CheckCircle2, Mail, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { FIREBASE_PROJECT_ID } from '../lib/firebase';
+import { KineticText } from './KineticText';
+import { ZenvoraLogo } from './ZenvoraLogo';
 
 interface AuthModalProps {
   open: boolean;
@@ -67,31 +69,41 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-      <div className="bg-white border border-stone-200 rounded-2xl max-w-md w-full p-6 shadow-xl relative">
+    <div className="fixed inset-0 z-50 bg-[#1E291F]/50 flex items-center justify-center p-4">
+      <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl max-w-md w-full p-6 shadow-xl relative">
         <button
           type="button"
           onClick={onClose}
           aria-label="Close sign-in dialog"
-          className="absolute top-4 right-4 w-9 h-9 rounded-lg flex items-center justify-center text-zinc-500 hover:bg-stone-100"
+          className="absolute top-4 right-4 w-9 h-9 rounded-lg flex items-center justify-center text-[#475648] hover:bg-[#FFF8E6]"
         >
           <X className="w-5 h-5" />
         </button>
 
         <div className="mb-5">
-          <div className="text-xs font-semibold text-[#f85606] mb-1">Zenvora Account</div>
-          <h2 className="text-xl font-bold text-zinc-900">
-            {mode === 'login'
-              ? 'Sign in to Zenvora'
-              : mode === 'signup'
-              ? 'Create your customer account'
-              : 'Reset your password'}
-          </h2>
+          <div className="mb-3">
+            <ZenvoraLogo variant="light" size="sm" />
+          </div>
+          <KineticText
+            as="h2"
+            text={
+              mode === 'login'
+                ? 'Sign in to Zenvora'
+                : mode === 'signup'
+                ? 'Create your customer account'
+                : 'Reset your password'
+            }
+            italicWords={['Zenvora', 'account', 'password']}
+            staggerMs={45}
+            replayKey={`${open}-${mode}`}
+            triggerOnView={false}
+            className="text-xl font-bold text-[#1E291F]"
+          />
         </div>
 
         {firebaseUser && !firebaseUser.emailVerified && (
-          <div className="mb-4 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2">
-            <div className="font-semibold flex items-center gap-1.5">
+          <div className="mb-4 p-3.5 rounded-xl bg-[#FFF8E6] border border-[#D6C79E] text-xs text-[#1E291F] space-y-2">
+            <div className="font-semibold flex items-center gap-1.5 text-[#4D694E]">
               <Mail className="w-4 h-4" />
               Email verification required
             </div>
@@ -101,7 +113,7 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
             <button
               type="button"
               onClick={() => void resendVerification().then(() => setInfoMsg('Verification email resent.'))}
-              className="font-semibold underline text-amber-950"
+              className="font-semibold underline text-[#4D694E]"
             >
               Resend verification email
             </button>
@@ -112,50 +124,50 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
           type="button"
           disabled={busy}
           onClick={() => void handleGoogle()}
-          className="w-full py-2.5 px-4 rounded-xl border border-stone-300 bg-white text-sm font-semibold text-zinc-900 hover:bg-stone-50 transition-colors flex items-center justify-center gap-2.5 mb-4"
+          className="w-full py-2.5 px-4 rounded-xl border border-[#D6C79E] bg-[#FFF8E6] text-sm font-semibold text-[#1E291F] hover:bg-[#EFE4C6]/60 transition-colors flex items-center justify-center gap-2.5 mb-4"
         >
-          <span className="w-5 h-5 rounded-full bg-[#f85606] text-white text-xs font-bold flex items-center justify-center">
+          <span className="w-5 h-5 rounded-full bg-[#4D694E] text-[#FFF3D5] text-xs font-bold flex items-center justify-center">
             G
           </span>
           Continue with Google
         </button>
 
         <div className="relative flex items-center justify-center my-4">
-          <div className="border-t border-stone-200 w-full" />
-          <span className="bg-white px-3 text-xs text-zinc-500 shrink-0">or with email</span>
-          <div className="border-t border-stone-200 w-full" />
+          <div className="border-t border-[#E6D9B8] w-full" />
+          <span className="bg-[#FFFDF7] px-3 text-xs text-[#667567] shrink-0">or with email</span>
+          <div className="border-t border-[#E6D9B8] w-full" />
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3.5">
           {mode === 'signup' && (
             <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Full Name</label>
+              <label className="block text-xs font-semibold text-[#354436] mb-1">Full Name</label>
               <input
                 type="text"
                 required
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="Ayesha Khan"
-                className="w-full px-3.5 py-2.5 rounded-lg border border-stone-300 text-sm focus:outline-none focus:border-[#f85606]"
+                className="w-full px-3.5 py-2.5 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-sm focus:outline-none focus:border-[#4D694E]"
               />
             </div>
           )}
 
           <div>
-            <label className="block text-xs font-semibold text-zinc-700 mb-1">Email Address</label>
+            <label className="block text-xs font-semibold text-[#354436] mb-1">Email Address</label>
             <input
               type="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="name@example.com"
-              className="w-full px-3.5 py-2.5 rounded-lg border border-stone-300 text-sm focus:outline-none focus:border-[#f85606]"
+              className="w-full px-3.5 py-2.5 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-sm focus:outline-none focus:border-[#4D694E]"
             />
           </div>
 
           {mode !== 'reset' && (
             <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Password</label>
+              <label className="block text-xs font-semibold text-[#354436] mb-1">Password</label>
               <input
                 type="password"
                 required
@@ -163,7 +175,7 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Minimum 6 characters"
-                className="w-full px-3.5 py-2.5 rounded-lg border border-stone-300 text-sm focus:outline-none focus:border-[#f85606]"
+                className="w-full px-3.5 py-2.5 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-sm focus:outline-none focus:border-[#4D694E]"
               />
             </div>
           )}
@@ -180,7 +192,7 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
           )}
 
           {infoMsg && (
-            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
+            <div className="p-3 rounded-lg bg-[#EEF3EE] border border-[#C5D5C6] text-xs text-[#2B3D2C] flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>{infoMsg}</span>
             </div>
@@ -189,7 +201,7 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
           <button
             type="submit"
             disabled={busy}
-            className="w-full py-2.5 px-4 rounded-xl bg-[#f85606] text-white text-sm font-semibold hover:bg-[#e04a00] disabled:opacity-60 transition-colors"
+            className="w-full py-2.5 px-4 rounded-xl bg-[#4D694E] text-[#FFF3D5] text-sm font-semibold hover:bg-[#3B523C] disabled:opacity-60 transition-colors"
           >
             {busy
               ? 'Please wait...'
@@ -201,18 +213,18 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
           </button>
         </form>
 
-        <div className="mt-4 flex items-center justify-between text-xs text-zinc-600">
+        <div className="mt-4 flex items-center justify-between text-xs text-[#475648]">
           {mode === 'login' ? (
             <>
-              <button type="button" onClick={() => setMode('signup')} className="hover:text-[#f85606] font-medium">
+              <button type="button" onClick={() => setMode('signup')} className="hover:text-[#4D694E] font-medium">
                 New to Zenvora? Sign up
               </button>
-              <button type="button" onClick={() => setMode('reset')} className="hover:text-[#f85606]">
+              <button type="button" onClick={() => setMode('reset')} className="hover:text-[#4D694E]">
                 Forgot password?
               </button>
             </>
           ) : (
-            <button type="button" onClick={() => setMode('login')} className="hover:text-[#f85606] font-medium">
+            <button type="button" onClick={() => setMode('login')} className="hover:text-[#4D694E] font-medium">
               Back to Sign In
             </button>
           )}

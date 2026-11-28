@@ -1,5 +1,4 @@
-import React, { useState } from 'react';
-import { Minus, Plus, ShoppingBag, Tag, Trash2, Truck, X } from 'lucide-react';
+import { MapPin, Minus, Plus, ShoppingBag, Trash2, Truck, X } from 'lucide-react';
 import { useMarketplace } from '../context/MarketplaceContext';
 import { DELIVERY_OPTIONS, getDeliveryFeePkr } from '../lib/deliveryPartners';
 import { formatPkr } from '../lib/formatters';
@@ -10,44 +9,38 @@ interface CartDrawerProps {
   open: boolean;
   onClose: () => void;
   onCheckout: () => void;
+  onOpenDelivery: () => void;
 }
 
-export function CartDrawer({ open, onClose, onCheckout }: CartDrawerProps) {
+export function CartDrawer({ open, onClose, onCheckout, onOpenDelivery }: CartDrawerProps) {
   const {
     cart,
     settings,
-    appliedCoupon,
     cartSubtotalPkr,
-    cartDiscountPkr,
     cartShippingPkr,
     cartTotalPkr,
     deliveryMethod,
     setDeliveryMethod,
+    deliveryLocation,
+    orderNote,
+    setOrderNote,
     updateCartQuantity,
     removeFromCart,
-    applyCouponCode,
-    clearCoupon,
+    clearCart,
   } = useMarketplace();
-
-  const [couponInput, setCouponInput] = useState('');
-  const [couponMsg, setCouponMsg] = useState<{ ok: boolean; message: string } | null>(null);
 
   if (!open) return null;
 
   const remainingForFreeShipping = Math.max(0, settings.freeShippingThresholdPkr - cartSubtotalPkr);
-
-  function handleCouponSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!couponInput.trim()) return;
-    const res = applyCouponCode(couponInput);
-    setCouponMsg(res);
-    if (res.ok) setCouponInput('');
-  }
+  const freeShippingProgress =
+    settings.freeShippingThresholdPkr > 0
+      ? Math.min(100, Math.round((cartSubtotalPkr / settings.freeShippingThresholdPkr) * 100))
+      : 100;
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-[#1E291F]/50">
       <div className="bg-[#FFFDF7] w-full max-w-md h-full flex flex-col shadow-2xl border-l border-[#E6D9B8]">
-        <div className="px-5 py-4 border-b border-[#E6D9B8] flex items-center justify-between">
+        <div className="px-5 py-4 border-b border-[#E6D9B8] flex items-center justify-between gap-2">
           <div>
             <KineticText
               as="h2"
@@ -62,25 +55,90 @@ export function CartDrawer({ open, onClose, onCheckout }: CartDrawerProps) {
               {cart.reduce((s, i) => s + i.quantity, 0)} items selected
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close shopping cart"
-            className="w-9 h-9 rounded-lg flex items-center justify-center text-[#475648] hover:bg-[#FFF8E6]"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            {cart.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void clearCart()}
+                className="px-2.5 py-1 rounded-lg border border-[#E6D9B8] text-[11px] font-semibold text-[#667567] hover:text-red-600 hover:border-red-300 transition-colors"
+              >
+                Clear Cart
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close shopping cart"
+              className="w-9 h-9 rounded-lg flex items-center justify-center text-[#475648] hover:bg-[#FFF8E6]"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {cart.length > 0 && (
-          <div className="px-5 py-2.5 bg-[#EEF3EE] border-b border-[#C5D5C6] text-xs text-[#1E291F] flex items-center justify-between gap-2">
-            <span>
-              {deliveryMethod === 'standard'
-                ? remainingForFreeShipping === 0
-                  ? 'Free Standard Courier unlocked on this order.'
-                  : `Add ${formatPkr(remainingForFreeShipping)} more for free Standard Courier.`
-                : 'Same-day Bykea / InDrive / Yango rider charges apply.'}
-            </span>
+          <div className="px-5 py-3 bg-[#EEF3EE] border-b border-[#C5D5C6] space-y-2.5">
+            <div className="flex items-center justify-between gap-2 text-xs text-[#1E291F]">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[#263627]">
+                <Truck className="w-3.5 h-3.5 text-[#4D694E]" />
+                Delivery Partner (Rider / Courier)
+              </span>
+              <button
+                type="button"
+                onClick={onOpenDelivery}
+                className="inline-flex items-center gap-1 text-[11px] text-[#4D694E] font-bold hover:underline"
+              >
+                <MapPin className="w-3 h-3" />
+                {deliveryLocation.city} · Set Location
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] text-[#354436] tabular-nums">
+                <span>
+                  {deliveryMethod === 'standard'
+                    ? remainingForFreeShipping === 0
+                      ? 'Free nationwide courier unlocked!'
+                      : `Add ${formatPkr(remainingForFreeShipping)} more for Free Standard Courier`
+                    : 'Same-day local rider delivery'}
+                </span>
+                {deliveryMethod === 'standard' && (
+                  <span className="font-bold text-[#4D694E]">{freeShippingProgress}%</span>
+                )}
+              </div>
+              {deliveryMethod === 'standard' && (
+                <div className="w-full h-1.5 rounded-full bg-[#DCE6DD] overflow-hidden">
+                  <div
+                    className="h-full bg-[#4D694E] transition-all duration-300"
+                    style={{ width: `${freeShippingProgress}%` }}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              {DELIVERY_OPTIONS.map((opt) => {
+                const fee = getDeliveryFeePkr(opt.id, cartSubtotalPkr, settings);
+                const active = deliveryMethod === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setDeliveryMethod(opt.id)}
+                    className={`px-2.5 py-1.5 rounded-lg border text-left text-[11px] transition-colors ${
+                      active
+                        ? 'bg-[#4D694E] text-[#FFF3D5] border-[#4D694E]'
+                        : 'bg-[#FFFDF7] text-[#354436] border-[#C5D5C6] hover:border-[#4D694E]'
+                    }`}
+                  >
+                    <div className="font-bold truncate">{opt.courierLabel}</div>
+                    <div className={`tabular-nums ${active ? 'text-[#FFF3D5]/90' : 'text-[#667567]'}`}>
+                      {fee === 0 ? 'Free' : formatPkr(fee)}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -171,71 +229,23 @@ export function CartDrawer({ open, onClose, onCheckout }: CartDrawerProps) {
         </div>
 
         {cart.length > 0 && (
-          <div className="border-t border-[#E6D9B8] p-5 bg-[#FFF8E6] space-y-4">
-            <form onSubmit={handleCouponSubmit} className="flex gap-2">
-              <div className="relative flex-1">
-                <Tag className="w-4 h-4 text-[#667567] absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={couponInput}
-                  onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                  placeholder="Promo code (e.g. ZENVORA10)"
-                  className="w-full pl-9 pr-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-xs font-mono uppercase focus:outline-none focus:border-[#4D694E]"
-                />
-              </div>
-              <button
-                type="submit"
-                className="px-3.5 py-2 rounded-lg bg-[#263627] text-[#FFF3D5] text-xs font-semibold hover:bg-[#3B523C] shrink-0"
+          <div className="border-t border-[#E6D9B8] p-5 bg-[#FFF8E6] space-y-3.5">
+            <div>
+              <label
+                htmlFor="cart-order-note"
+                className="block text-[11px] font-bold text-[#354436] mb-1"
               >
-                Apply
-              </button>
-            </form>
-
-            {appliedCoupon && (
-              <div className="flex items-center justify-between text-xs bg-[#EEF3EE] border border-[#C5D5C6] text-[#2B3D2C] px-3 py-1.5 rounded-lg">
-                <span>
-                  Applied: <strong>{appliedCoupon.code}</strong> (-{formatPkr(cartDiscountPkr)})
-                </span>
-                <button type="button" onClick={clearCoupon} className="underline font-medium">
-                  Remove
-                </button>
-              </div>
-            )}
-
-            {couponMsg && !appliedCoupon && (
-              <p className={`text-xs ${couponMsg.ok ? 'text-[#4D694E]' : 'text-red-600'}`}>
-                {couponMsg.message}
-              </p>
-            )}
-
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#354436]">
-                <Truck className="w-3.5 h-3.5 text-[#4D694E]" />
-                <span>Delivery Partner (Rider / Courier)</span>
-              </div>
-              <div className="grid grid-cols-2 gap-1.5">
-                {DELIVERY_OPTIONS.map((opt) => {
-                  const fee = getDeliveryFeePkr(opt.id, cartSubtotalPkr, settings);
-                  const active = deliveryMethod === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setDeliveryMethod(opt.id)}
-                      className={`px-2.5 py-1.5 rounded-lg border text-left text-[11px] transition-colors ${
-                        active
-                          ? 'bg-[#4D694E] text-[#FFF3D5] border-[#4D694E]'
-                          : 'bg-[#FFFDF7] text-[#354436] border-[#D6C79E] hover:border-[#4D694E]'
-                      }`}
-                    >
-                      <div className="font-bold truncate">{opt.courierLabel}</div>
-                      <div className={`tabular-nums ${active ? 'text-[#FFF3D5]/90' : 'text-[#667567]'}`}>
-                        {fee === 0 ? 'Free' : formatPkr(fee)}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+                Order / Gift Note (Optional)
+              </label>
+              <textarea
+                id="cart-order-note"
+                rows={2}
+                maxLength={300}
+                value={orderNote}
+                onChange={(e) => setOrderNote(e.target.value)}
+                placeholder="Special delivery instructions, gift message, or rider note..."
+                className="w-full px-3 py-1.5 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-[#1E291F] placeholder:text-[#8B988C] text-xs focus:outline-none focus:border-[#4D694E] resize-none"
+              />
             </div>
 
             <div className="space-y-1.5 text-sm tabular-nums">
@@ -243,12 +253,6 @@ export function CartDrawer({ open, onClose, onCheckout }: CartDrawerProps) {
                 <span>Subtotal</span>
                 <span>{formatPkr(cartSubtotalPkr)}</span>
               </div>
-              {cartDiscountPkr > 0 && (
-                <div className="flex justify-between text-[#4D694E] font-medium">
-                  <span>Discount</span>
-                  <span>-{formatPkr(cartDiscountPkr)}</span>
-                </div>
-              )}
               <div className="flex justify-between text-[#475648]">
                 <span>Delivery Charges</span>
                 <span>{cartShippingPkr === 0 ? 'Free' : formatPkr(cartShippingPkr)}</span>

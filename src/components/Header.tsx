@@ -2,11 +2,14 @@ import React, { useMemo, useState } from 'react';
 import {
   Bell,
   LogOut,
+  MapPin,
+  Menu,
   Search,
   ShieldCheck,
   ShoppingCart,
   Store,
   User as UserIcon,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useMarketplace } from '../context/MarketplaceContext';
@@ -22,6 +25,7 @@ interface HeaderProps {
   onSelectProduct: (product: Product) => void;
   onOpenCart: () => void;
   onOpenAuth: () => void;
+  onOpenDelivery: () => void;
 }
 
 export function Header({
@@ -32,11 +36,13 @@ export function Header({
   onSelectProduct,
   onOpenCart,
   onOpenAuth,
+  onOpenDelivery,
 }: HeaderProps) {
   const { firebaseUser, isAdmin, isApprovedSeller, notifications, logout } = useAuth();
-  const { products, cart, settings } = useMarketplace();
+  const { products, cart, settings, deliveryLocation } = useMarketplace();
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const cartCount = useMemo(
     () => cart.reduce((sum, item) => sum + item.quantity, 0),
@@ -287,6 +293,19 @@ export function Header({
 
           <button
             type="button"
+            onClick={onOpenDelivery}
+            aria-label="Delivery and location options"
+            title="Set delivery rider & location"
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-xs font-semibold text-[#1E291F] hover:border-[#4D694E] hover:text-[#4D694E] transition-colors whitespace-nowrap shrink-0"
+          >
+            <MapPin className="w-3.5 h-3.5 text-[#4D694E]" />
+            <span className="max-w-[78px] truncate hidden sm:inline">
+              {deliveryLocation.city}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenCart}
             aria-label="Open shopping cart"
             className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#4D694E] text-[#FFF3D5] text-xs font-semibold hover:bg-[#3B523C] transition-colors whitespace-nowrap shrink-0"
@@ -294,8 +313,50 @@ export function Header({
             <ShoppingCart className="w-4 h-4" />
             <span className="tabular-nums">{cartCount}</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen((v) => !v)}
+            aria-label={mobileNavOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-[#1E291F] hover:border-[#4D694E] hover:text-[#4D694E] transition-colors shrink-0"
+          >
+            {mobileNavOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+          </button>
         </div>
       </div>
+
+      {mobileNavOpen && (
+        <div className="lg:hidden border-t border-[#EFE4C6] bg-[#FFFDF7] px-4 py-3 space-y-1.5">
+          {[
+            { label: 'Marketplace Catalog', action: () => onNavigate('catalog') },
+            {
+              label: isApprovedSeller ? 'Seller Center' : 'Sell on Zenvora (10% Commission)',
+              action: () => onNavigate(isApprovedSeller ? 'seller-dashboard' : 'seller-register'),
+            },
+            {
+              label: 'Orders & Live Tracking',
+              action: () => (firebaseUser ? onNavigate('account') : onOpenAuth()),
+            },
+            { label: `Delivery & GPS Location (${deliveryLocation.city})`, action: onOpenDelivery },
+            { label: 'Help & FAQ', action: () => onNavigate('faq') },
+            { label: 'Policies & Returns', action: () => onNavigate('policies') },
+            { label: 'Contact Support', action: () => onNavigate('contact') },
+            ...(isAdmin ? [{ label: 'Admin Control Panel', action: () => onNavigate('admin') }] : []),
+          ].map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              onClick={() => {
+                setMobileNavOpen(false);
+                item.action();
+              }}
+              className="w-full px-3 py-2 rounded-lg text-left text-sm font-medium text-[#354436] hover:bg-[#FFF8E6] hover:text-[#4D694E] transition-colors"
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Compact Mobile Search Bar */}
       <div className="sm:hidden px-4 pb-3 border-t border-[#EFE4C6] pt-2">

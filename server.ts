@@ -187,6 +187,262 @@ async function startServer() {
     res.json(getPaymentProviderStatus());
   });
 
+  const PAKISTAN_CITY_ZONES: Record<
+    string,
+    {
+      lat: number;
+      lng: number;
+      postalCode: string;
+      defaultArea: string;
+      areas: Array<{ name: string; postalCode: string; lat: number; lng: number }>;
+    }
+  > = {
+    Karachi: {
+      lat: 24.8607,
+      lng: 67.0011,
+      postalCode: '75500',
+      defaultArea: 'Clifton / DHA',
+      areas: [
+        { name: 'DHA Phase 6', postalCode: '75500', lat: 24.7937, lng: 67.0645 },
+        { name: 'Clifton Block 4', postalCode: '75600', lat: 24.8138, lng: 67.0299 },
+        { name: 'Gulshan-e-Iqbal', postalCode: '75300', lat: 24.9204, lng: 67.0944 },
+        { name: 'PECHS Block 6', postalCode: '75400', lat: 24.8673, lng: 67.0586 },
+        { name: 'Bahadurabad', postalCode: '74800', lat: 24.8828, lng: 67.0672 },
+        { name: 'North Nazimabad', postalCode: '74700', lat: 24.9372, lng: 67.0422 },
+        { name: 'Saddar', postalCode: '74400', lat: 24.8532, lng: 67.0189 },
+        { name: 'Gulistan-e-Johar', postalCode: '75290', lat: 24.918, lng: 67.1319 },
+        { name: 'Malir Cantt', postalCode: '75070', lat: 24.9462, lng: 67.2063 },
+      ],
+    },
+    Lahore: {
+      lat: 31.5204,
+      lng: 74.3587,
+      postalCode: '54000',
+      defaultArea: 'Gulberg III',
+      areas: [
+        { name: 'Gulberg III', postalCode: '54660', lat: 31.5102, lng: 74.3441 },
+        { name: 'DHA Phase 5', postalCode: '54792', lat: 31.4666, lng: 74.4074 },
+        { name: 'Model Town', postalCode: '54700', lat: 31.4839, lng: 74.3257 },
+        { name: 'Johar Town', postalCode: '54782', lat: 31.4697, lng: 74.2728 },
+      ],
+    },
+    Islamabad: {
+      lat: 33.6844,
+      lng: 73.0479,
+      postalCode: '44000',
+      defaultArea: 'F-7 / Blue Area',
+      areas: [
+        { name: 'Blue Area', postalCode: '44000', lat: 33.7077, lng: 73.0501 },
+        { name: 'F-7 Markaz', postalCode: '44000', lat: 33.7215, lng: 73.0575 },
+        { name: 'G-11 Markaz', postalCode: '44000', lat: 33.6685, lng: 72.9985 },
+      ],
+    },
+    Rawalpindi: {
+      lat: 33.5651,
+      lng: 73.0169,
+      postalCode: '46000',
+      defaultArea: 'Saddar / Bahria Town',
+      areas: [
+        { name: 'Saddar', postalCode: '46000', lat: 33.5973, lng: 73.0518 },
+        { name: 'Bahria Town Phase 7', postalCode: '46220', lat: 33.4947, lng: 73.0992 },
+      ],
+    },
+  };
+
+  function findClosestZoneCity(lat: number, lng: number): string {
+    const cityCoords: Array<{ city: string; lat: number; lng: number }> = [
+      { city: 'Karachi', lat: 24.8607, lng: 67.0011 },
+      { city: 'Lahore', lat: 31.5204, lng: 74.3587 },
+      { city: 'Islamabad', lat: 33.6844, lng: 73.0479 },
+      { city: 'Rawalpindi', lat: 33.5651, lng: 73.0169 },
+      { city: 'Faisalabad', lat: 31.4504, lng: 73.135 },
+      { city: 'Multan', lat: 30.1575, lng: 71.5249 },
+      { city: 'Peshawar', lat: 34.0151, lng: 71.5249 },
+      { city: 'Quetta', lat: 30.1798, lng: 66.975 },
+      { city: 'Hyderabad', lat: 25.396, lng: 68.3578 },
+    ];
+    let best = 'Karachi';
+    let bestDist = Infinity;
+    for (const entry of cityCoords) {
+      const d = (entry.lat - lat) ** 2 + (entry.lng - lng) ** 2;
+      if (d < bestDist) {
+        bestDist = d;
+        best = entry.city;
+      }
+    }
+    return best;
+  }
+
+  function isPrivateOrLocalIp(ip: string): boolean {
+    const clean = ip.replace(/^::ffff:/, '').trim();
+    if (!clean || clean === '::1' || clean === '127.0.0.1' || clean === 'localhost') return true;
+    if (clean.startsWith('10.') || clean.startsWith('192.168.') || clean.startsWith('fc') || clean.startsWith('fd')) {
+      return true;
+    }
+    if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(clean)) return true;
+    return false;
+  }
+
+  app.get('/api/location/zones', (_req, res) => {
+    res.json({ defaultCity: 'Karachi', zones: PAKISTAN_CITY_ZONES });
+  });
+
+  app.get('/api/location/detect', async (req, res) => {
+    const forwarded = req.headers['x-forwarded-for'];
+    const rawIp = Array.isArray(forwarded)
+      ? forwarded[0]
+      : typeof forwarded === 'string'
+      ? forwarded.split(',')[0].trim()
+      : req.ip || '';
+
+    const karachiDefault = PAKISTAN_CITY_ZONES.Karachi;
+    let detected = {
+      city: 'Karachi',
+      area: karachiDefault.defaultArea,
+      address: 'Shahrah-e-Faisal / Clifton, Karachi',
+      postalCode: karachiDefault.postalCode,
+      latitude: karachiDefault.lat,
+      longitude: karachiDefault.lng,
+      source: 'karachi-hub' as 'ip' | 'karachi-hub',
+      areas: karachiDefault.areas,
+    };
+
+    if (rawIp && !isPrivateOrLocalIp(rawIp)) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      try {
+        const geoRes = await fetch(`https://ipapi.co/${encodeURIComponent(rawIp)}/json/`, {
+          signal: controller.signal,
+          headers: { 'User-Agent': 'ZenvoraMarketplace/1.0' },
+        });
+        if (geoRes.ok) {
+          const data = (await geoRes.json()) as {
+            country_code?: string;
+            city?: string;
+            postal?: string;
+            latitude?: number;
+            longitude?: number;
+          };
+          if (data.country_code === 'PK' && typeof data.latitude === 'number' && typeof data.longitude === 'number') {
+            const matchedCity =
+              Object.keys(PAKISTAN_CITY_ZONES).find(
+                (c) => data.city && data.city.toLowerCase().includes(c.toLowerCase())
+              ) || findClosestZoneCity(data.latitude, data.longitude);
+            const zone = PAKISTAN_CITY_ZONES[matchedCity] || karachiDefault;
+            detected = {
+              city: matchedCity,
+              area: zone.defaultArea,
+              address: `${zone.defaultArea}, ${matchedCity}`,
+              postalCode: data.postal || zone.postalCode,
+              latitude: Number(data.latitude.toFixed(5)),
+              longitude: Number(data.longitude.toFixed(5)),
+              source: 'ip',
+              areas: zone.areas,
+            };
+          }
+        }
+      } catch {
+        // Cleanly fall back to Karachi default hub
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    res.json(detected);
+  });
+
+  app.get('/api/location/reverse', async (req, res) => {
+    const lat = Number(req.query.lat);
+    const lon = Number(req.query.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+      res.status(400).json({ error: 'Valid lat and lon query parameters are required.' });
+      return;
+    }
+
+    const roundedLat = Number(lat.toFixed(5));
+    const roundedLng = Number(lon.toFixed(5));
+    let city = findClosestZoneCity(roundedLat, roundedLng);
+    let area = '';
+    let address = '';
+    let postalCode = PAKISTAN_CITY_ZONES[city]?.postalCode || '75500';
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    try {
+      const osmRes = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${roundedLat}&lon=${roundedLng}`,
+        {
+          signal: controller.signal,
+          headers: {
+            Accept: 'application/json',
+            'Accept-Language': 'en',
+            'User-Agent': 'ZenvoraMarketplace/1.0 (https://zenvora.pk)',
+          },
+        }
+      );
+      if (osmRes.ok) {
+        const data = (await osmRes.json()) as {
+          display_name?: string;
+          address?: {
+            city?: string;
+            town?: string;
+            county?: string;
+            suburb?: string;
+            neighbourhood?: string;
+            road?: string;
+            postcode?: string;
+          };
+        };
+        if (data.address) {
+          const candidateCity = data.address.city || data.address.town || data.address.county || '';
+          const knownCities = [
+            'Karachi',
+            'Lahore',
+            'Islamabad',
+            'Rawalpindi',
+            'Faisalabad',
+            'Multan',
+            'Peshawar',
+            'Quetta',
+            'Hyderabad',
+            'Sialkot',
+            'Gujranwala',
+          ];
+          const matched = knownCities.find((c) =>
+            candidateCity.toLowerCase().includes(c.toLowerCase())
+          );
+          if (matched) city = matched;
+          area = data.address.suburb || data.address.neighbourhood || '';
+          postalCode = data.address.postcode || postalCode;
+          const parts = [
+            data.address.road,
+            data.address.suburb || data.address.neighbourhood,
+            matched || candidateCity || city,
+          ].filter(Boolean);
+          address = parts.join(', ') || data.display_name || '';
+        }
+      }
+    } catch {
+      // Fallback to GPS coordinates with matched Pakistani city
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (!address) {
+      address = `GPS Pin (${roundedLat}, ${roundedLng}), ${city}`;
+    }
+
+    res.json({
+      city,
+      area,
+      address,
+      postalCode,
+      latitude: roundedLat,
+      longitude: roundedLng,
+      source: 'gps',
+    });
+  });
+
   // Server-side image upload adapter (PNG/JPEG/WebP up to 2MB)
   app.post('/api/upload', rateLimit(25, 60_000), verifyFirebaseAuth, (req: AuthedRequest, res) => {
     if (!req.authUser?.emailVerified) {

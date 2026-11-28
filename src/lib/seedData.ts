@@ -285,37 +285,49 @@ export const SEED_BANNERS: Banner[] = [
     id: 'banner_main_1',
     title: 'Curated Pakistani Commerce, Delivered Nationwide',
     subtitle:
-      'Verified local brands and electronics with transparent PKR pricing, JazzCash, Easypaisa, and Cash on Delivery.',
-    ctaLabel: 'Explore Flash Deals',
+      'Verified local brands and electronics with transparent PKR pricing, Bykea, InDrive, Yango, and Cash on Delivery.',
+    ctaLabel: 'Browse Marketplace',
     ctaCategory: 'all',
     imageUrl: CATALOG_IMAGES.hero,
     isActive: true,
     sortOrder: 1,
   },
+  {
+    id: 'banner_main_2',
+    title: 'Studio Audio, Smartwatches & Mechanical Gear',
+    subtitle:
+      'Flagship ANC headphones, titanium wearables, and hot-swap keyboards dispatched directly from verified Karachi tech stores.',
+    ctaLabel: 'Shop Electronics',
+    ctaCategory: 'cat_electronics',
+    imageUrl: CATALOG_IMAGES.heroElectronics,
+    isActive: true,
+    sortOrder: 2,
+  },
+  {
+    id: 'banner_main_3',
+    title: 'Tailored Pakistani Cotton & Sialkot Leather',
+    subtitle:
+      'Long-staple embroidered kurtas, camel wool shawls, and hand-stitched full-grain leather satchels crafted in Lahore and Sialkot.',
+    ctaLabel: 'Explore Fashion',
+    ctaCategory: 'cat_fashion',
+    imageUrl: CATALOG_IMAGES.heroFashion,
+    isActive: true,
+    sortOrder: 3,
+  },
+  {
+    id: 'banner_main_4',
+    title: 'Modern Living & Cold-Pressed Botanical Care',
+    subtitle:
+      'Precision variable-temp kitchenware and dermatologist-tested skincare curated in Islamabad with 7-day return protection.',
+    ctaLabel: 'Shop Home & Care',
+    ctaCategory: 'cat_home',
+    imageUrl: CATALOG_IMAGES.heroLifestyle,
+    isActive: true,
+    sortOrder: 4,
+  },
 ];
 
-export const SEED_COUPONS: Coupon[] = [
-  {
-    id: 'coupon_zenvora10',
-    code: 'ZENVORA10',
-    discountType: 'percent',
-    discountValue: 10,
-    minOrderPkr: 3000,
-    maxDiscountPkr: 2500,
-    isActive: true,
-    usageCount: 0,
-  },
-  {
-    id: 'coupon_welcome500',
-    code: 'WELCOME500',
-    discountType: 'fixed',
-    discountValue: 500,
-    minOrderPkr: 2500,
-    maxDiscountPkr: 500,
-    isActive: true,
-    usageCount: 0,
-  },
-];
+export const SEED_COUPONS: Coupon[] = [];
 
 export async function seedDevelopmentMarketplace(adminUid: string): Promise<void> {
   const batch = writeBatch(db);
@@ -383,13 +395,8 @@ export async function seedDevelopmentMarketplace(adminUid: string): Promise<void
     });
   }
 
-  for (const coupon of SEED_COUPONS) {
-    const { id: couponId, ...rest } = coupon;
-    batch.set(doc(db, 'coupons', couponId), {
-      ...rest,
-      createdAt: now,
-    });
-  }
+  batch.delete(doc(db, 'coupons', 'coupon_zenvora10'));
+  batch.delete(doc(db, 'coupons', 'coupon_welcome500'));
 
   batch.set(doc(db, 'reviews', 'rev_seed_1'), {
     productId: 'prod_anc_headphones',
@@ -426,7 +433,7 @@ export async function seedDevelopmentMarketplace(adminUid: string): Promise<void
     action: 'SEED_DEVELOPMENT_CATALOG',
     targetType: 'marketplace',
     targetId: 'global',
-    details: 'Initialized development categories, verified stores, products, reviews, coupons, banners, and platform settings.',
+    details: 'Initialized development categories, verified stores, products, reviews, banners, and platform settings.',
     createdAt: now,
   });
 

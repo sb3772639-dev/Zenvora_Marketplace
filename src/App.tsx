@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Home } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Home, Scale, X } from 'lucide-react';
 import { AuthProvider } from './context/AuthContext';
 import { MarketplaceProvider, useMarketplace } from './context/MarketplaceContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -16,6 +16,14 @@ import { AdminDashboardView } from './components/AdminDashboardView';
 import { InfoPagesView } from './components/InfoPagesView';
 import { CartDrawer } from './components/CartDrawer';
 import { AuthModal } from './components/AuthModal';
+import { DeliveryModal } from './components/DeliveryModal';
+import { QuickViewModal } from './components/QuickViewModal';
+import { CompareModal } from './components/CompareModal';
+import {
+  PaymentOptionsModal,
+  ReturnsTrackingModal,
+  VerifiedVendorsModal,
+} from './components/MarketplaceFeatureModals';
 import { WhatsAppButton } from './components/WhatsAppButton';
 import {
   applyFontAutomationToDocument,
@@ -49,7 +57,16 @@ const VIEW_LABELS: Record<AppView, string> = {
 };
 
 function MarketplaceShell() {
-  const { recordProductView, categories } = useMarketplace();
+  const {
+    recordProductView,
+    categories,
+    quickViewProduct,
+    setQuickViewProduct,
+    compareIds,
+    clearCompare,
+    cartFeedback,
+    clearCartFeedback,
+  } = useMarketplace();
   const [view, setView] = useState<AppView>('home');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategoryId, setSelectedCategoryId] = useState('all');
@@ -57,7 +74,13 @@ function MarketplaceShell() {
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [historyStack, setHistoryStack] = useState<NavEntry[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
+  const [deliveryOpen, setDeliveryOpen] = useState(false);
+  const [paymentsOpen, setPaymentsOpen] = useState(false);
+  const [vendorsOpen, setVendorsOpen] = useState(false);
+  const [returnsOpen, setReturnsOpen] = useState(false);
+  const [accountTab, setAccountTab] = useState<'orders' | 'track'>('orders');
   const [fontConfig, setFontConfig] = useState<FontAutomationConfig>(() => loadFontAutomationConfig());
   const historyRef = useRef<NavEntry[]>([]);
   historyRef.current = historyStack;
@@ -156,7 +179,10 @@ function MarketplaceShell() {
     }
   }
 
-  function handleNavigate(nextView: AppView, opts?: { categoryId?: string; sellerId?: string }) {
+  function handleNavigate(
+    nextView: AppView,
+    opts?: { categoryId?: string; sellerId?: string; accountTab?: 'orders' | 'track' }
+  ) {
     const nextCategory = opts?.categoryId ?? selectedCategoryId;
     const nextSeller = opts?.sellerId ?? selectedSellerId;
     pushCurrentSnapshot(nextView, nextCategory, nextSeller, selectedProduct?.id);
@@ -165,6 +191,9 @@ function MarketplaceShell() {
     }
     if (opts?.sellerId !== undefined) {
       setSelectedSellerId(opts.sellerId);
+    }
+    if (nextView === 'account') {
+      setAccountTab(opts?.accountTab || 'orders');
     }
     setView(nextView);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -191,6 +220,7 @@ function MarketplaceShell() {
         onSelectProduct={handleSelectProduct}
         onOpenCart={() => setCartOpen(true)}
         onOpenAuth={() => setAuthOpen(true)}
+        onOpenDelivery={() => setDeliveryOpen(true)}
       />
 
       {view !== 'home' && (
@@ -230,6 +260,10 @@ function MarketplaceShell() {
           <HomeView
             onNavigate={handleNavigate}
             onSelectProduct={handleSelectProduct}
+            onOpenDelivery={() => setDeliveryOpen(true)}
+            onOpenPayments={() => setPaymentsOpen(true)}
+            onOpenVendors={() => setVendorsOpen(true)}
+            onOpenReturns={() => setReturnsOpen(true)}
           />
         )}
 
@@ -254,6 +288,7 @@ function MarketplaceShell() {
             }
             onBuyNow={() => handleNavigate('checkout')}
             onOpenAuth={() => setAuthOpen(true)}
+            onOpenDelivery={() => setDeliveryOpen(true)}
           />
         )}
 
@@ -268,6 +303,7 @@ function MarketplaceShell() {
           <CustomerAccountView
             onSelectProduct={handleSelectProduct}
             onOpenAuth={() => setAuthOpen(true)}
+            initialTab={accountTab}
           />
         )}
 
@@ -279,7 +315,12 @@ function MarketplaceShell() {
         )}
 
         {view === 'seller-dashboard' && (
-          <SellerDashboardView onNavigate={handleNavigate} />
+          <SellerDashboardView
+            onNavigate={handleNavigate}
+            onVisitStore={(sellerId) =>
+              handleNavigate('catalog', { categoryId: 'all', sellerId })
+            }
+          />
         )}
 
         {view === 'admin' && <AdminDashboardView />}
@@ -301,9 +342,103 @@ function MarketplaceShell() {
         open={cartOpen}
         onClose={() => setCartOpen(false)}
         onCheckout={() => handleNavigate('checkout')}
+        onOpenDelivery={() => {
+          setCartOpen(false);
+          setDeliveryOpen(true);
+        }}
       />
 
       <AuthModal open={authOpen} onClose={() => setAuthOpen(false)} />
+
+      <DeliveryModal
+        open={deliveryOpen}
+        onClose={() => setDeliveryOpen(false)}
+        onCheckout={() => handleNavigate('checkout')}
+        onBrowse={() => handleNavigate('catalog', { categoryId: 'all' })}
+      />
+
+      <PaymentOptionsModal
+        open={paymentsOpen}
+        onClose={() => setPaymentsOpen(false)}
+        onNavigate={handleNavigate}
+        onOpenAuth={() => setAuthOpen(true)}
+      />
+
+      <VerifiedVendorsModal
+        open={vendorsOpen}
+        onClose={() => setVendorsOpen(false)}
+        onNavigate={handleNavigate}
+        onOpenAuth={() => setAuthOpen(true)}
+      />
+
+      <ReturnsTrackingModal
+        open={returnsOpen}
+        onClose={() => setReturnsOpen(false)}
+        onNavigate={handleNavigate}
+        onOpenAuth={() => setAuthOpen(true)}
+      />
+
+      <QuickViewModal
+        product={quickViewProduct}
+        onClose={() => setQuickViewProduct(null)}
+        onOpenFullProduct={handleSelectProduct}
+        onBuyNow={() => handleNavigate('checkout')}
+      />
+
+      <CompareModal
+        open={compareOpen}
+        onClose={() => setCompareOpen(false)}
+        onSelectProduct={handleSelectProduct}
+      />
+
+      {compareIds.length > 0 && !compareOpen && (
+        <div className="fixed bottom-4 left-4 z-40 flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-[#263627] text-[#FFF3D5] shadow-xl border border-[#4D694E] text-xs">
+          <Scale className="w-4 h-4 text-[#FFF3D5]" />
+          <span className="font-semibold tabular-nums">
+            {compareIds.length}/4 selected to compare
+          </span>
+          <button
+            type="button"
+            onClick={() => setCompareOpen(true)}
+            className="px-3 py-1 rounded-lg bg-[#FFF3D5] text-[#1E291F] font-bold hover:bg-[#FFE8B3] transition-colors"
+          >
+            Compare Now
+          </button>
+          <button
+            type="button"
+            onClick={clearCompare}
+            aria-label="Clear compare list"
+            className="p-1 text-[#FFF3D5]/80 hover:text-white"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {cartFeedback && !cartOpen && (
+        <div className="fixed top-20 right-4 z-40 flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#FFFDF7] text-[#1E291F] shadow-xl border border-[#4D694E] text-xs max-w-xs">
+          <CheckCircle2 className="w-4 h-4 text-[#4D694E] shrink-0" />
+          <span className="font-semibold truncate">{cartFeedback}</span>
+          <button
+            type="button"
+            onClick={() => {
+              clearCartFeedback();
+              setCartOpen(true);
+            }}
+            className="font-bold text-[#4D694E] hover:underline shrink-0"
+          >
+            Cart
+          </button>
+          <button
+            type="button"
+            onClick={clearCartFeedback}
+            aria-label="Dismiss notification"
+            className="text-[#667567] hover:text-[#1E291F]"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

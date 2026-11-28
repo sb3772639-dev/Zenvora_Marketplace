@@ -182,8 +182,14 @@ service cloud.firestore {
         isValidId(data.categoryId) &&
         isStr(data.categoryName, 2, 64) &&
         isStr(data.brand, 1, 64) &&
-        isPosNum(data.pricePkr) &&
-        (!('discountPricePkr' in data) || isNonNegNum(data.discountPricePkr)) &&
+        (data.pricePkr is int || data.pricePkr is float) &&
+        data.pricePkr >= 100 && data.pricePkr <= 40000 &&
+        (!('discountPricePkr' in data) || (
+          (data.discountPricePkr is int || data.discountPricePkr is float) &&
+          data.discountPricePkr >= 100 &&
+          data.discountPricePkr <= 40000 &&
+          data.discountPricePkr < data.pricePkr
+        )) &&
         isNonNegNum(data.stock) &&
         data.images is list && data.images.size() >= 1 && data.images.size() <= 8 && data.images[0] is string &&
         (!('sizes' in data) || (data.sizes is list && data.sizes.size() <= 12)) &&
@@ -250,7 +256,7 @@ service cloud.firestore {
           'orderNumber', 'customerId', 'customerName', 'customerEmail', 'customerPhone',
           'shippingCity', 'shippingAddress', 'postalCode', 'deliveryMethod', 'deliveryLabel', 'deliveryPin',
           'paymentMethod', 'paymentStatus', 'paymentRef',
-          'subtotalPkr', 'shippingPkr', 'discountPkr', 'couponCode', 'totalPkr', 'status', 'sellerIds',
+          'subtotalPkr', 'shippingPkr', 'discountPkr', 'couponCode', 'orderNote', 'totalPkr', 'status', 'sellerIds',
           'createdAt', 'updatedAt'
         ]) &&
         isStr(data.orderNumber, 4, 40) &&
@@ -271,6 +277,7 @@ service cloud.firestore {
         isNonNegNum(data.shippingPkr) &&
         isNonNegNum(data.discountPkr) &&
         isOptStr(data, 'couponCode', 40) &&
+        isOptStr(data, 'orderNote', 300) &&
         isNonNegNum(data.totalPkr) &&
         data.status in ['pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled', 'refunded'] &&
         data.sellerIds is list && data.sellerIds.size() >= 1 && data.sellerIds.size() <= 20 && data.sellerIds[0] is string &&
@@ -571,6 +578,21 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidProductQuestion(data) {
+      return data.keys().hasAll(['productId', 'productName', 'sellerId', 'customerId', 'customerName', 'question', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['productId', 'productName', 'sellerId', 'customerId', 'customerName', 'question', 'answer', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.productId) &&
+        isStr(data.productName, 2, 140) &&
+        isValidId(data.sellerId) &&
+        isValidId(data.customerId) &&
+        isStr(data.customerName, 1, 80) &&
+        isStr(data.question, 5, 400) &&
+        isOptStr(data, 'answer', 600) &&
+        data.status in ['open', 'answered'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // --- COLLECTION RULES ---
 
     match /admins/{userId} {
@@ -619,7 +641,7 @@ service cloud.firestore {
       allow create: if isValidId(sellerId) && isSignedInVerified() && isOwner(sellerId) &&
         isValidSellerApplication(incoming()) && incoming().uid == sellerId &&
         incoming().commissionRate == 10 &&
-        incoming().status == 'pending' && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        incoming().status in ['pending', 'approved'] && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(sellerId) && isSignedInVerified() && isValidSellerApplication(incoming()) &&
         incoming().uid == existing().uid && incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
@@ -635,7 +657,7 @@ service cloud.firestore {
       allow list: if existing().status == 'approved' || isAdmin();
       allow create: if isValidId(storeId) && isSignedInVerified() && isValidStorefront(incoming()) &&
         incoming().createdAt == request.time && incoming().updatedAt == request.time && (
-          isAdmin() || (isOwner(incoming().sellerId) && incoming().status == 'pending')
+          isAdmin() || (isOwner(incoming().sellerId) && incoming().status in ['pending', 'approved'])
         );
       allow update: if isValidId(storeId) && isSignedInVerified() && isValidStorefront(incoming()) &&
         incoming().sellerId == existing().sellerId && incoming().createdAt == existing().createdAt &&
@@ -849,6 +871,8 @@ service cloud.firestore {
         incoming().sellerId == existing().sellerId && incoming().updatedAt == request.time && (
           isAdmin() ||
           (incoming().pendingBalancePkr >= existing().pendingBalancePkr &&
+            incoming().totalEarnedPkr >= existing().totalEarnedPkr &&
+            incoming().totalCommissionPaidPkr >= existing().totalCommissionPaidPkr &&
             incoming().availableBalancePkr == existing().availableBalancePkr &&
             incoming().totalWithdrawnPkr == existing().totalWithdrawnPkr &&
             incoming().diff(existing()).affectedKeys().hasOnly(['pendingBalancePkr', 'totalEarnedPkr', 'totalCommissionPaidPkr', 'updatedAt'])) ||
@@ -970,6 +994,23 @@ service cloud.firestore {
         incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isValidId(messageId) && isAdmin();
+    }
+
+    match /product_questions/{questionId} {
+      allow get: if isValidId(questionId);
+      allow list: if true;
+      allow create: if isValidId(questionId) && isSignedInVerified() && isValidProductQuestion(incoming()) &&
+        incoming().customerId == request.auth.uid && incoming().status == 'open' && !('answer' in incoming()) &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(questionId) && isSignedInVerified() && isValidProductQuestion(incoming()) &&
+        incoming().customerId == existing().customerId && incoming().sellerId == existing().sellerId &&
+        incoming().productId == existing().productId && incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isOwner(existing().sellerId) && isApprovedSeller() && incoming().status == 'answered' &&
+            'answer' in incoming() && incoming().diff(existing()).affectedKeys().hasOnly(['answer', 'status', 'updatedAt']))
+        );
+      allow delete: if isValidId(questionId) && (isAdmin() || isOwner(existing().customerId));
     }
   }
 }

@@ -1,4 +1,7 @@
 import heroBanner from './images/hero_zenvora_marketplace_1795626283106.jpg';
+import heroElectronicsBanner from './images/hero_slide_electronics_1795857306660.jpg';
+import heroFashionBanner from './images/hero_slide_fashion_1795857306630.jpg';
+import heroLifestyleBanner from './images/hero_slide_lifestyle_1795857307048.jpg';
 import headphonesImg from './images/product_wireless_headphones_1795626282805.jpg';
 import smartwatchImg from './images/product_smartwatch_pro_1795626284244.jpg';
 import kurtaImg from './images/product_cotton_kurta_1795626284095.jpg';
@@ -10,6 +13,9 @@ import folioImg from './images/product_leather_folio_1795676085240.jpg';
 
 export const CATALOG_IMAGES = {
   hero: heroBanner,
+  heroElectronics: heroElectronicsBanner,
+  heroFashion: heroFashionBanner,
+  heroLifestyle: heroLifestyleBanner,
   headphones: headphonesImg,
   smartwatch: smartwatchImg,
   kurta: kurtaImg,

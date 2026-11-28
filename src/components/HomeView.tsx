@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
-  Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
+  MapPin,
+  Pause,
+  Play,
   ShieldCheck,
   Sparkles,
   Store,
-  Tag,
   Truck,
   Wallet,
   Zap,
@@ -15,6 +18,7 @@ import {
 import { CATALOG_IMAGES } from '../assets/catalogImages';
 import { useAuth } from '../context/AuthContext';
 import { useMarketplace } from '../context/MarketplaceContext';
+import { getDeliveryOptionMeta } from '../lib/deliveryPartners';
 import { formatPkr } from '../lib/formatters';
 import { seedDevelopmentMarketplace } from '../lib/seedData';
 import type { AppView, Product } from '../types/marketplace';
@@ -25,6 +29,10 @@ import { ProductImage } from './ProductImage';
 interface HomeViewProps {
   onNavigate: (view: AppView, opts?: { categoryId?: string; sellerId?: string }) => void;
   onSelectProduct: (product: Product) => void;
+  onOpenDelivery: () => void;
+  onOpenPayments: () => void;
+  onOpenVendors: () => void;
+  onOpenReturns: () => void;
 }
 
 function getSecondsUntilMidnight(): number {
@@ -34,29 +42,45 @@ function getSecondsUntilMidnight(): number {
   return Math.max(0, Math.floor((midnight.getTime() - now.getTime()) / 1000));
 }
 
-export function HomeView({ onNavigate, onSelectProduct }: HomeViewProps) {
+export function HomeView({
+  onNavigate,
+  onSelectProduct,
+  onOpenDelivery,
+  onOpenPayments,
+  onOpenVendors,
+  onOpenReturns,
+}: HomeViewProps) {
   const { firebaseUser, isAdmin } = useAuth();
   const {
     products,
     categories,
     stores,
     banners,
-    coupons,
     settings,
-    appliedCoupon,
+    deliveryMethod,
+    deliveryLocation,
     recentlyViewedIds,
-    applyCouponCode,
     loadingCatalog,
     isPreviewCatalog,
     refreshPublicCatalog,
   } = useMarketplace();
+  const activeDeliveryMeta = getDeliveryOptionMeta(deliveryMethod);
 
   const [activeTab, setActiveTab] = useState<'latest' | 'featured' | 'flash' | 'bestsellers' | 'recommended'>('featured');
   const [seeding, setSeeding] = useState(false);
   const [seedError, setSeedError] = useState<string | null>(null);
   const [countdownSec, setCountdownSec] = useState<number>(() => getSecondsUntilMidnight());
-  const [collectedCode, setCollectedCode] = useState<string | null>(null);
-  const [voucherNotice, setVoucherNotice] = useState<string | null>(null);
+  const [activeSlideIndex, setActiveSlideIndex] = useState(0);
+  const [isSlideshowPaused, setIsSlideshowPaused] = useState(false);
+  const [isSlideshowHovered, setIsSlideshowHovered] = useState(false);
+
+  const slides = useMemo(() => {
+    const active = banners.filter((b) => b.isActive);
+    return active.length > 0 ? active : banners;
+  }, [banners]);
+
+  const safeSlideIndex = slides.length > 0 ? activeSlideIndex % slides.length : 0;
+  const primaryBanner = slides[safeSlideIndex] || banners[0];
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -64,6 +88,27 @@ export function HomeView({ onNavigate, onSelectProduct }: HomeViewProps) {
     }, 1000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (slides.length <= 1 || isSlideshowPaused || isSlideshowHovered) return;
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return;
+    }
+    const interval = window.setInterval(() => {
+      setActiveSlideIndex((prev) => (prev + 1) % slides.length);
+    }, 5000);
+    return () => window.clearInterval(interval);
+  }, [slides.length, isSlideshowPaused, isSlideshowHovered]);
+
+  function handlePrevSlide() {
+    if (slides.length <= 1) return;
+    setActiveSlideIndex((prev) => (prev - 1 + slides.length) % slides.length);
+  }
+
+  function handleNextSlide() {
+    if (slides.length <= 1) return;
+    setActiveSlideIndex((prev) => (prev + 1) % slides.length);
+  }
 
   const hours = String(Math.floor(countdownSec / 3600)).padStart(2, '0');
   const minutes = String(Math.floor((countdownSec % 3600) / 60)).padStart(2, '0');
@@ -82,8 +127,6 @@ export function HomeView({ onNavigate, onSelectProduct }: HomeViewProps) {
         .slice(0, 4),
     [recentlyViewedIds, products]
   );
-
-  const primaryBanner = banners[0];
 
   const displayedProducts = useMemo(() => {
     const getCreatedMs = (p: Product): number => {
@@ -127,116 +170,288 @@ export function HomeView({ onNavigate, onSelectProduct }: HomeViewProps) {
 
   return (
     <div className="space-y-12 pb-8">
-      {/* Slim Category Bar */}
-      {categories.length > 0 && (
-        <div className="bg-[#FFFDF7] border-b border-[#E6D9B8]">
-          <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-2.5 flex items-center gap-6 overflow-x-auto text-xs font-medium text-[#354436]">
-            <button
-              type="button"
-              onClick={() => onNavigate('catalog', { categoryId: 'all' })}
-              className="whitespace-nowrap shrink-0 text-[#4D694E] font-semibold hover:underline"
-            >
-              All Categories
-            </button>
-            {categories
-              .filter((c) => c.isActive)
-              .map((cat) => (
+      {/* Slim Category & Delivery Quick Bar */}
+      <div className="bg-[#FFFDF7] border-b border-[#E6D9B8]">
+        <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-6 overflow-x-auto text-xs font-medium text-[#354436]">
+            {categories.length > 0 && (
+              <>
                 <button
-                  key={cat.id}
                   type="button"
-                  onClick={() => onNavigate('catalog', { categoryId: cat.id })}
-                  className="whitespace-nowrap shrink-0 hover:text-[#4D694E] transition-colors"
+                  onClick={() => onNavigate('catalog', { categoryId: 'all' })}
+                  className="whitespace-nowrap shrink-0 text-[#4D694E] font-semibold hover:underline"
                 >
-                  {cat.name}
+                  All Categories
                 </button>
-              ))}
+                {categories
+                  .filter((c) => c.isActive)
+                  .map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => onNavigate('catalog', { categoryId: cat.id })}
+                      className="whitespace-nowrap shrink-0 hover:text-[#4D694E] transition-colors"
+                    >
+                      {cat.name}
+                    </button>
+                  ))}
+              </>
+            )}
           </div>
-        </div>
-      )}
 
-      {/* Hero Showcase */}
+          <button
+            type="button"
+            onClick={onOpenDelivery}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#C5D5C6] bg-[#EEF3EE] text-xs font-bold text-[#263627] hover:border-[#4D694E] hover:bg-[#DCE6DD] transition-colors whitespace-nowrap shrink-0"
+          >
+            <MapPin className="w-3.5 h-3.5 text-[#4D694E]" />
+            <span>
+              Delivery: {deliveryLocation.city} · {activeDeliveryMeta.courierLabel}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* Hero Picture Slideshow */}
       <section className="max-w-[1360px] mx-auto px-4 sm:px-6 pt-4">
-        <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
+        <div
+          className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch"
+          onMouseEnter={() => setIsSlideshowHovered(true)}
+          onMouseLeave={() => setIsSlideshowHovered(false)}
+          aria-roledescription="carousel"
+          aria-label="Zenvora Featured Marketplace Slideshow"
+        >
           <div className="lg:col-span-5 p-6 sm:p-10 flex flex-col justify-between gap-6">
             <div>
-              <KineticText
-                as="div"
-                text="Pakistan Multi-Vendor Marketplace · PKR"
-                staggerMs={32}
-                baseDelayMs={20}
-                triggerOnView={false}
-                className="text-xs font-semibold text-[#4D694E] mb-3 tracking-wide uppercase"
-              />
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <KineticText
+                  as="div"
+                  text="Pakistan Multi-Vendor Marketplace · PKR"
+                  staggerMs={28}
+                  baseDelayMs={20}
+                  triggerOnView={false}
+                  className="text-xs font-semibold text-[#4D694E] tracking-wide uppercase"
+                />
+                {slides.length > 1 && (
+                  <span className="text-xs font-mono font-semibold text-[#667567] tabular-nums whitespace-nowrap shrink-0">
+                    {String(safeSlideIndex + 1).padStart(2, '0')} / {String(slides.length).padStart(2, '0')}
+                  </span>
+                )}
+              </div>
+
               <KineticText
                 as="h1"
                 text={primaryBanner?.title || 'Shop Verified Pakistani Brands & Electronics'}
-                italicWords={['Verified', 'Pakistani', 'Curated', 'Brands', 'Electronics']}
-                staggerMs={52}
-                baseDelayMs={80}
+                italicWords={['Pakistani', 'Commerce,', 'Electronics', 'Leather', 'Botanical', 'Verified']}
+                staggerMs={42}
+                baseDelayMs={40}
                 triggerOnView={false}
-                className="text-3xl sm:text-4xl lg:text-[2.6rem] font-extrabold tracking-tight text-[#1E291F] leading-[1.12] [text-wrap:balance]"
+                replayKey={primaryBanner?.id || String(safeSlideIndex)}
+                className="text-3xl sm:text-4xl lg:text-[2.5rem] font-extrabold tracking-tight text-[#1E291F] leading-[1.12] [text-wrap:balance]"
               />
-              <KineticText
-                as="p"
-                text={
-                  primaryBanner?.subtitle ||
-                  'Discover studio electronics, stitched menswear, handcrafted leather goods, and home essentials with nationwide Cash on Delivery, JazzCash, and Easypaisa.'
-                }
-                staggerMs={20}
-                baseDelayMs={260}
-                triggerOnView={false}
-                className="mt-4 text-sm sm:text-base text-[#475648] leading-relaxed max-w-md"
-              />
+              <p
+                key={primaryBanner?.id || safeSlideIndex}
+                className="mt-4 text-sm sm:text-base text-[#475648] leading-relaxed max-w-md transition-opacity duration-300"
+              >
+                {primaryBanner?.subtitle ||
+                  'Discover studio electronics, stitched menswear, handcrafted leather goods, and home essentials with nationwide Cash on Delivery, JazzCash, and Easypaisa.'}
+              </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() =>
-                  onNavigate('catalog', { categoryId: primaryBanner?.ctaCategory || 'all' })
-                }
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#4D694E] text-[#FFF3D5] text-sm font-bold hover:bg-[#3B523C] transition-colors whitespace-nowrap shrink-0"
-              >
-                {primaryBanner?.ctaLabel || 'Browse Marketplace'}
-                <ArrowRight className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('seller-register')}
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl border border-[#D6C79E] bg-[#FFF8E6] text-sm font-semibold text-[#1E291F] hover:border-[#4D694E] hover:text-[#4D694E] transition-colors whitespace-nowrap shrink-0"
-              >
-                Become a Seller
-              </button>
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onNavigate('catalog', { categoryId: primaryBanner?.ctaCategory || 'all' })
+                  }
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#4D694E] text-[#FFF3D5] text-sm font-bold hover:bg-[#3B523C] transition-colors whitespace-nowrap shrink-0"
+                >
+                  {primaryBanner?.ctaLabel || 'Browse Marketplace'}
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('seller-register')}
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl border border-[#D6C79E] bg-[#FFF8E6] text-sm font-semibold text-[#1E291F] hover:border-[#4D694E] hover:text-[#4D694E] transition-colors whitespace-nowrap shrink-0"
+                >
+                  Become a Seller
+                </button>
+              </div>
+
+              {/* Slide Switcher Indicators */}
+              {slides.length > 1 && (
+                <div className="flex items-center gap-2 pt-1">
+                  {slides.map((slide, idx) => {
+                    const isActive = idx === safeSlideIndex;
+                    return (
+                      <button
+                        key={slide.id}
+                        type="button"
+                        onClick={() => setActiveSlideIndex(idx)}
+                        aria-label={`Show slide ${idx + 1}: ${slide.title}`}
+                        aria-current={isActive ? 'true' : undefined}
+                        className={`h-2 rounded-full transition-all duration-300 ${
+                          isActive
+                            ? 'w-8 bg-[#4D694E]'
+                            : 'w-2.5 bg-[#D6C79E] hover:bg-[#4D694E]/60'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 
-          <div className="lg:col-span-7 relative min-h-[260px] lg:min-h-[380px] bg-[#FFF8E6]">
-            <ProductImage
-              src={primaryBanner?.imageUrl || CATALOG_IMAGES.hero}
-              alt="Zenvora Marketplace curated collection"
-              className="w-full h-full object-cover"
-            />
+          {/* Picture Slideshow Stage */}
+          <div className="lg:col-span-7 relative min-h-[280px] sm:min-h-[340px] lg:min-h-[410px] bg-[#FFF8E6] overflow-hidden group">
+            {slides.map((slide, idx) => {
+              const isActive = idx === safeSlideIndex;
+              return (
+                <button
+                  key={slide.id}
+                  type="button"
+                  onClick={() => onNavigate('catalog', { categoryId: slide.ctaCategory || 'all' })}
+                  tabIndex={isActive ? 0 : -1}
+                  aria-hidden={!isActive}
+                  aria-label={`Open ${slide.ctaLabel || slide.title}`}
+                  className={`absolute inset-0 w-full h-full transition-opacity duration-700 ease-out focus-visible:outline-none ${
+                    isActive ? 'opacity-100 z-10' : 'opacity-0 z-0 pointer-events-none'
+                  }`}
+                >
+                  <ProductImage
+                    src={slide.imageUrl || CATALOG_IMAGES.hero}
+                    alt={slide.title}
+                    className={`w-full h-full object-cover transition-transform duration-[4500ms] ease-out ${
+                      isActive ? 'scale-[1.03]' : 'scale-100'
+                    }`}
+                  />
+                </button>
+              );
+            })}
+
+            {/* Measured Bottom Scrim + Thumbnail & Playback Controls */}
+            {slides.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  onClick={handlePrevSlide}
+                  aria-label="Previous slide"
+                  className="absolute left-3 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-[#FFFDF7]/90 border border-[#E6D9B8] text-[#1E291F] flex items-center justify-center shadow-sm hover:bg-[#FFFDF7] hover:text-[#4D694E] transition-colors focus-visible:outline-2 focus-visible:outline-[#4D694E]"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleNextSlide}
+                  aria-label="Next slide"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-[#FFFDF7]/90 border border-[#E6D9B8] text-[#1E291F] flex items-center justify-center shadow-sm hover:bg-[#FFFDF7] hover:text-[#4D694E] transition-colors focus-visible:outline-2 focus-visible:outline-[#4D694E]"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+
+                <div className="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/75 via-black/35 to-transparent px-4 py-3.5 flex items-end justify-between gap-3">
+                  {/* Thumbnail Strip */}
+                  <div className="flex items-center gap-2 overflow-x-auto">
+                    {slides.map((slide, idx) => {
+                      const isActive = idx === safeSlideIndex;
+                      return (
+                        <button
+                          key={slide.id}
+                          type="button"
+                          onClick={() => setActiveSlideIndex(idx)}
+                          aria-label={`Select slide ${idx + 1}: ${slide.title}`}
+                          className={`relative w-14 h-9 sm:w-16 sm:h-10 rounded-lg overflow-hidden border-2 transition-all shrink-0 ${
+                            isActive
+                              ? 'border-[#FFF3D5] scale-[1.03] shadow-sm'
+                              : 'border-white/40 opacity-75 hover:opacity-100'
+                          }`}
+                        >
+                          <ProductImage
+                            src={slide.imageUrl || CATALOG_IMAGES.hero}
+                            alt={slide.title}
+                            className="w-full h-full object-cover"
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Play / Pause Button */}
+                  <button
+                    type="button"
+                    onClick={() => setIsSlideshowPaused((prev) => !prev)}
+                    aria-label={isSlideshowPaused ? 'Play slideshow' : 'Pause slideshow'}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-black/55 hover:bg-black/75 text-[#FFFDF7] text-xs font-semibold border border-white/25 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    {isSlideshowPaused ? (
+                      <>
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>Play</span>
+                      </>
+                    ) : (
+                      <>
+                        <Pause className="w-3.5 h-3.5" />
+                        <span>Pause</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
 
         {/* Value Proposition Row */}
         <div className="mt-4 grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <button
+            type="button"
+            onClick={onOpenDelivery}
+            className="bg-[#EEF3EE] border border-[#4D694E]/40 hover:border-[#4D694E] hover:bg-[#DCE6DD] rounded-xl px-4 py-3 flex items-center gap-3 text-left transition-colors"
+          >
+            <Truck className="w-5 h-5 text-[#4D694E] shrink-0" />
+            <div data-kinetic-block className="min-w-0 flex-1">
+              <div className="text-xs font-bold text-[#1E291F] truncate">
+                Bykea · InDrive · Yango · Courier
+              </div>
+              <div className="text-xs text-[#354436] truncate">
+                {deliveryLocation.city} · {activeDeliveryMeta.courierLabel} (Tap for location & riders →)
+              </div>
+            </div>
+          </button>
           {[
-            { icon: Truck, title: 'Nationwide Delivery', sub: `Free over ${settings.freeShippingThresholdPkr.toLocaleString('en-PK')} PKR` },
-            { icon: Wallet, title: 'Local Payments', sub: 'Cash on Delivery · JazzCash · Easypaisa' },
-            { icon: ShieldCheck, title: 'Verified Vendors', sub: 'Admin-reviewed stores across Pakistan' },
-            { icon: CheckCircle2, title: '7-Day Returns', sub: 'Order tracking & dispute protection' },
+            {
+              icon: Wallet,
+              title: 'Local Payments',
+              sub: 'Cash on Delivery · JazzCash · Easypaisa',
+              onClick: onOpenPayments,
+            },
+            {
+              icon: ShieldCheck,
+              title: 'Verified Vendors',
+              sub: 'Admin-reviewed stores across Pakistan',
+              onClick: onOpenVendors,
+            },
+            {
+              icon: CheckCircle2,
+              title: '7-Day Returns',
+              sub: 'Order tracking & dispute protection',
+              onClick: onOpenReturns,
+            },
           ].map((item) => (
-            <div
+            <button
               key={item.title}
-              className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-xl px-4 py-3 flex items-center gap-3"
+              type="button"
+              onClick={item.onClick}
+              className="bg-[#FFFDF7] border border-[#E6D9B8] hover:border-[#4D694E] hover:bg-[#FFF8E6] rounded-xl px-4 py-3 flex items-center gap-3 text-left transition-colors"
             >
               <item.icon className="w-5 h-5 text-[#4D694E] shrink-0" />
-              <div data-kinetic-block className="min-w-0">
+              <div data-kinetic-block className="min-w-0 flex-1">
                 <div className="text-xs font-bold text-[#1E291F] truncate">{item.title}</div>
                 <div className="text-xs text-[#667567] truncate">{item.sub}</div>
               </div>
-            </div>
+            </button>
           ))}
         </div>
       </section>
@@ -309,87 +524,6 @@ export function HomeView({ onNavigate, onSelectProduct }: HomeViewProps) {
               {flashProducts.map((product) => (
                 <ProductCard key={product.id} product={product} onSelect={onSelectProduct} />
               ))}
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Collectible Vouchers & Promo Strip */}
-      {coupons.filter((c) => c.isActive).length > 0 && (
-        <section className="max-w-[1360px] mx-auto px-4 sm:px-6">
-          <div className="bg-[#EEF3EE] border border-[#B8CAB9] rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div>
-              <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#4D694E] mb-1">
-                <Tag className="w-3.5 h-3.5" />
-                Zenvora Vouchers
-              </div>
-              <KineticText
-                as="h3"
-                text="Collect instant discount vouchers for your cart"
-                italicWords={['instant', 'vouchers']}
-                staggerMs={38}
-                className="text-base font-bold text-[#1E291F]"
-              />
-              {voucherNotice && <p className="text-xs text-[#3B523C] font-medium mt-1">{voucherNotice}</p>}
-            </div>
-
-            <div className="flex flex-wrap gap-3">
-              {coupons
-                .filter((c) => c.isActive)
-                .slice(0, 3)
-                .map((coupon) => {
-                  const isApplied = appliedCoupon?.code === coupon.code;
-                  const isCopied = collectedCode === coupon.code;
-                  return (
-                    <div
-                      key={coupon.id}
-                      className="bg-[#FFFDF7] border border-[#C5D5C6] rounded-xl px-4 py-2.5 flex items-center gap-4 shadow-xs"
-                    >
-                      <div>
-                        <div className="text-sm font-extrabold text-[#4D694E] tabular-nums">
-                          {coupon.discountType === 'percent'
-                            ? `${coupon.discountValue}% OFF`
-                            : `${formatPkr(coupon.discountValue)} OFF`}
-                        </div>
-                        <div className="text-[11px] text-[#667567] tabular-nums">
-                          Code: <span className="font-mono font-semibold text-[#1E291F]">{coupon.code}</span> · Min{' '}
-                          {formatPkr(coupon.minOrderPkr)}
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard?.writeText(coupon.code).catch(() => {});
-                          setCollectedCode(coupon.code);
-                          const res = applyCouponCode(coupon.code);
-                          setVoucherNotice(
-                            res.ok
-                              ? `Voucher ${coupon.code} applied to your cart!`
-                              : `Voucher ${coupon.code} copied! ${res.message}`
-                          );
-                          setTimeout(() => setCollectedCode(null), 2500);
-                        }}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
-                          isApplied || isCopied
-                            ? 'bg-[#263627] text-[#FFF3D5]'
-                            : 'bg-[#4D694E] text-[#FFF3D5] hover:bg-[#3B523C]'
-                        }`}
-                      >
-                        {isApplied ? (
-                          <span className="inline-flex items-center gap-1">
-                            <Check className="w-3.5 h-3.5" />
-                            Applied
-                          </span>
-                        ) : isCopied ? (
-                          'Copied!'
-                        ) : (
-                          'Collect'
-                        )}
-                      </button>
-                    </div>
-                  );
-                })}
             </div>
           </div>
         </section>

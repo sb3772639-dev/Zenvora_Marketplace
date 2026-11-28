@@ -149,6 +149,17 @@ export interface OrderItemSnapshot {
 
 export type DeliveryMethod = 'standard' | 'bykea' | 'indrive' | 'yango';
 
+export interface DeliveryLocation {
+  city: string;
+  area: string;
+  address: string;
+  postalCode: string;
+  phone: string;
+  instructions: string;
+  latitude?: number;
+  longitude?: number;
+}
+
 export interface Order {
   id: string;
   orderNumber: string;
@@ -169,6 +180,7 @@ export interface Order {
   shippingPkr: number;
   discountPkr: number;
   couponCode?: string;
+  orderNote?: string;
   totalPkr: number;
   status: OrderStatus;
   sellerIds: string[];
@@ -266,6 +278,20 @@ export interface Review {
   comment: string;
   status: 'published' | 'hidden';
   createdAt?: unknown;
+}
+
+export interface ProductQuestion {
+  id: string;
+  productId: string;
+  productName: string;
+  sellerId: string;
+  customerId: string;
+  customerName: string;
+  question: string;
+  answer?: string;
+  status: 'open' | 'answered';
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
 export interface Coupon {

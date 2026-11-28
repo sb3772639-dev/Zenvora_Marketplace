@@ -1,13 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   BarChart3,
+  Copy,
   DollarSign,
+  Download,
   Edit3,
+  ExternalLink,
   Images,
+  MessageSquare,
   Package,
   Plus,
+  Search,
   ShoppingBag,
   Store,
   Trash2,
@@ -35,17 +41,27 @@ import {
   getDeliveryOptionMeta,
 } from '../lib/deliveryPartners';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { formatPkr, formatTimestamp, generateSafeId } from '../lib/formatters';
+import {
+  formatPkr,
+  formatTimestamp,
+  generateSafeId,
+  MAX_PRODUCT_PRICE_PKR,
+  MIN_PRODUCT_PRICE_PKR,
+  PAKISTAN_CITIES,
+} from '../lib/formatters';
 import { uploadProductImageFile } from '../lib/storageAdapter';
 import { ParcelDispatchModal } from './ParcelDispatchModal';
 import { ProductImageSlides } from './ProductImageSlides';
 import type {
   AppView,
   CommissionRecord,
+  Dispute,
   FinancialTransaction,
   OrderStatus,
   PayoutRequest,
   Product,
+  ProductQuestion,
+  RefundRequest,
   SellerBalance,
   SellerOrder,
   Storefront,
@@ -53,13 +69,31 @@ import type {
 
 interface SellerDashboardViewProps {
   onNavigate: (view: AppView) => void;
+  onVisitStore?: (sellerId: string) => void;
 }
 
-export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
+function downloadCsvFile(filename: string, rows: Array<Array<string | number>>) {
+  const escapeCell = (val: string | number) => {
+    const str = String(val ?? '').replace(/"/g, '""');
+    return `"${str}"`;
+  };
+  const csvContent = rows.map((r) => r.map(escapeCell).join(',')).join('\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+export function SellerDashboardView({ onNavigate, onVisitStore }: SellerDashboardViewProps) {
   const { firebaseUser, sellerApplication, isApprovedSeller } = useAuth();
   const { categories, settings, refreshPublicCatalog } = useMarketplace();
 
-  const [tab, setTab] = useState<'overview' | 'products' | 'orders' | 'finance' | 'store'>('overview');
+  const [tab, setTab] = useState<'overview' | 'products' | 'orders' | 'qa' | 'finance' | 'store'>('overview');
   const [myProducts, setMyProducts] = useState<Product[]>([]);
   const [myOrders, setMyOrders] = useState<SellerOrder[]>([]);
   const [myCommissions, setMyCommissions] = useState<CommissionRecord[]>([]);
@@ -67,6 +101,13 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
   const [myPayouts, setMyPayouts] = useState<PayoutRequest[]>([]);
   const [myBalance, setMyBalance] = useState<SellerBalance | null>(null);
   const [myStore, setMyStore] = useState<Storefront | null>(null);
+  const [myQuestions, setMyQuestions] = useState<ProductQuestion[]>([]);
+  const [myRefunds, setMyRefunds] = useState<RefundRequest[]>([]);
+  const [myDisputes, setMyDisputes] = useState<Dispute[]>([]);
+  const [prodSearch, setProdSearch] = useState('');
+  const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | 'pending' | 'processing' | 'shipped' | 'delivered'>('all');
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [replyBusyId, setReplyBusyId] = useState<string | null>(null);
 
   // Product Form State
   const [showProdForm, setShowProdForm] = useState(false);
@@ -103,7 +144,9 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
   // Store branding form
   const [sName, setSName] = useState('');
   const [sDesc, setSDesc] = useState('');
-  const [sCity, setSCity] = useState('');
+  const [sCity, setSCity] = useState('Karachi');
+  const [sLogoUrl, setSLogoUrl] = useState('');
+  const [sBannerUrl, setSBannerUrl] = useState('');
   const [storeSavedMsg, setStoreSavedMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -137,7 +180,22 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
     );
     const u6 = onSnapshot(
       doc(db, 'seller_balances', uid),
-      (snap) => setMyBalance(snap.exists() ? (snap.data() as SellerBalance) : null),
+      (snap) => {
+        if (snap.exists()) {
+          setMyBalance(snap.data() as SellerBalance);
+        } else {
+          setMyBalance(null);
+          void setDoc(doc(db, 'seller_balances', uid), {
+            sellerId: uid,
+            pendingBalancePkr: 0,
+            availableBalancePkr: 0,
+            totalEarnedPkr: 0,
+            totalCommissionPaidPkr: 0,
+            totalWithdrawnPkr: 0,
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+      },
       (err) => handleFirestoreError(err, OperationType.GET, `seller_balances/${uid}`)
     );
     const u7 = onSnapshot(
@@ -148,10 +206,27 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
           setMyStore(data);
           setSName(data.storeName);
           setSDesc(data.description);
-          setSCity(data.city || '');
+          setSCity(data.city || 'Karachi');
+          setSLogoUrl(data.logoUrl || '');
+          setSBannerUrl(data.bannerUrl || '');
         }
       },
       (err) => handleFirestoreError(err, OperationType.GET, `stores/${uid}`)
+    );
+    const u8 = onSnapshot(
+      query(collection(db, 'product_questions'), where('sellerId', '==', uid)),
+      (snap) => setMyQuestions(snap.docs.map((d) => ({ id: d.id, ...d.data() } as ProductQuestion))),
+      (err) => console.error('Seller Q&A listener error:', err)
+    );
+    const u9 = onSnapshot(
+      query(collection(db, 'refunds'), where('sellerId', '==', uid)),
+      (snap) => setMyRefunds(snap.docs.map((d) => ({ id: d.id, ...d.data() } as RefundRequest))),
+      (err) => console.error('Seller refunds listener error:', err)
+    );
+    const u10 = onSnapshot(
+      query(collection(db, 'disputes'), where('sellerId', '==', uid)),
+      (snap) => setMyDisputes(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Dispute))),
+      (err) => console.error('Seller disputes listener error:', err)
     );
 
     return () => {
@@ -162,6 +237,9 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
       u5();
       u6();
       u7();
+      u8();
+      u9();
+      u10();
     };
   }, [firebaseUser, isApprovedSeller]);
 
@@ -171,14 +249,49 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
       .reduce((sum, o) => sum + o.subtotalPkr, 0);
     const pendingOrders = myOrders.filter((o) => ['pending', 'confirmed', 'processing', 'shipped'].includes(o.status)).length;
     const completedOrders = myOrders.filter((o) => o.status === 'delivered').length;
+    const lowStockProducts = myProducts.filter((p) => p.stock <= 5);
+    const topSellingProducts = [...myProducts].sort((a, b) => (b.soldCount ?? 0) - (a.soldCount ?? 0)).slice(0, 5);
+    const pipeline = {
+      pending: myOrders.filter((o) => o.status === 'pending').length,
+      processing: myOrders.filter((o) => o.status === 'confirmed' || o.status === 'processing').length,
+      shipped: myOrders.filter((o) => o.status === 'shipped').length,
+      delivered: completedOrders,
+    };
+    const openQaCount =
+      myQuestions.filter((q) => q.status === 'open').length +
+      myDisputes.filter((d) => d.status === 'open' || d.status === 'under_review').length;
     return {
       totalOrders: myOrders.length,
       totalProducts: myProducts.length,
       grossRevenue,
       pendingOrders,
       completedOrders,
+      lowStockProducts,
+      topSellingProducts,
+      pipeline,
+      openQaCount,
     };
-  }, [myOrders, myProducts]);
+  }, [myOrders, myProducts, myQuestions, myDisputes]);
+
+  const filteredProducts = useMemo(() => {
+    const q = prodSearch.trim().toLowerCase();
+    if (!q) return myProducts;
+    return myProducts.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.sku.toLowerCase().includes(q) ||
+        p.categoryName.toLowerCase().includes(q) ||
+        p.brand.toLowerCase().includes(q)
+    );
+  }, [myProducts, prodSearch]);
+
+  const filteredOrders = useMemo(() => {
+    if (orderStatusFilter === 'all') return myOrders;
+    if (orderStatusFilter === 'processing') {
+      return myOrders.filter((o) => o.status === 'confirmed' || o.status === 'processing');
+    }
+    return myOrders.filter((o) => o.status === orderStatusFilter);
+  }, [myOrders, orderStatusFilter]);
 
   if (!firebaseUser || !isApprovedSeller) {
     return (
@@ -237,6 +350,23 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
     setShowProdForm(true);
   }
 
+  function openDuplicateProductModal(prod: Product) {
+    setEditingProd(null);
+    setPName(`${prod.name} (Copy)`.slice(0, 140));
+    setPDesc(prod.description);
+    setPSku(`${prod.sku.slice(0, 48)}-${Date.now().toString().slice(-4)}`);
+    setPCategoryId(prod.categoryId);
+    setPBrand(prod.brand);
+    setPPrice(String(prod.pricePkr));
+    setPDiscount(prod.discountPricePkr ? String(prod.discountPricePkr) : '');
+    setPStock(String(prod.stock));
+    setPSizes((prod.sizes || ['Standard']).join(', '));
+    setPColors((prod.colors || ['Default']).join(', '));
+    setPImages(prod.images.length ? prod.images : [resolveProductImageByName(prod.name, prod.categoryName)]);
+    setProdError(null);
+    setShowProdForm(true);
+  }
+
   async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []);
     if (files.length === 0) return;
@@ -278,9 +408,28 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
     const priceNum = Number(pPrice);
     const discountNum = pDiscount ? Number(pDiscount) : 0;
     const stockNum = Math.max(0, Math.floor(Number(pStock)));
-    if (!Number.isFinite(priceNum) || priceNum <= 0) {
-      setProdError('Enter a valid price in PKR.');
+    if (
+      !Number.isFinite(priceNum) ||
+      priceNum < MIN_PRODUCT_PRICE_PKR ||
+      priceNum > MAX_PRODUCT_PRICE_PKR
+    ) {
+      setProdError(
+        `Product price must be between ${formatPkr(MIN_PRODUCT_PRICE_PKR)} and ${formatPkr(MAX_PRODUCT_PRICE_PKR)}.`
+      );
       return;
+    }
+    if (pDiscount.trim() !== '') {
+      if (
+        !Number.isFinite(discountNum) ||
+        discountNum < MIN_PRODUCT_PRICE_PKR ||
+        discountNum > MAX_PRODUCT_PRICE_PKR ||
+        discountNum >= priceNum
+      ) {
+        setProdError(
+          `Discount price must be between ${formatPkr(MIN_PRODUCT_PRICE_PKR)} and the regular price (max ${formatPkr(MAX_PRODUCT_PRICE_PKR)}).`
+        );
+        return;
+      }
     }
     if (pImages.length === 0) {
       setProdError('Add at least one product image.');
@@ -478,17 +627,76 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
   async function handleSaveStoreBranding(e: React.FormEvent) {
     e.preventDefault();
     if (!firebaseUser) return;
+    setStoreSavedMsg(null);
     try {
       await updateDoc(doc(db, 'stores', firebaseUser.uid), {
         storeName: sName.trim().slice(0, 80),
         description: sDesc.trim().slice(0, 600),
         city: sCity.trim().slice(0, 64),
+        logoUrl: sLogoUrl.trim().slice(0, 500),
+        bannerUrl: sBannerUrl.trim().slice(0, 500),
         updatedAt: serverTimestamp(),
       });
       setStoreSavedMsg('Store branding saved.');
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `stores/${firebaseUser.uid}`);
     }
+  }
+
+  async function handleAnswerQuestion(qItem: ProductQuestion) {
+    if (!firebaseUser) return;
+    const ans = (replyDrafts[qItem.id] || '').trim();
+    if (!ans) return;
+    setReplyBusyId(qItem.id);
+    try {
+      await updateDoc(doc(db, 'product_questions', qItem.id), {
+        answer: ans.slice(0, 600),
+        status: 'answered',
+        updatedAt: serverTimestamp(),
+      });
+      setReplyDrafts((prev) => ({ ...prev, [qItem.id]: '' }));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `product_questions/${qItem.id}`);
+    } finally {
+      setReplyBusyId(null);
+    }
+  }
+
+  function handleExportProductsCsv() {
+    const rows: Array<Array<string | number>> = [
+      ['SKU', 'Name', 'Category', 'Brand', 'Price PKR', 'Discount PKR', 'Stock', 'Sold', 'Status'],
+      ...myProducts.map((p) => [
+        p.sku,
+        p.name,
+        p.categoryName,
+        p.brand,
+        p.pricePkr,
+        p.discountPricePkr || '',
+        p.stock,
+        p.soldCount ?? 0,
+        p.approvalStatus,
+      ]),
+    ];
+    downloadCsvFile('zenvora-products.csv', rows);
+  }
+
+  function handleExportOrdersCsv() {
+    const rows: Array<Array<string | number>> = [
+      ['Order #', 'Customer', 'Phone', 'City', 'Subtotal PKR', 'Commission PKR', 'Net PKR', 'Status', 'Courier', 'Tracking'],
+      ...myOrders.map((o) => [
+        o.orderNumber,
+        o.customerName,
+        o.customerPhone || '',
+        o.shippingCity,
+        o.subtotalPkr,
+        o.commissionPkr,
+        o.netEarningsPkr,
+        o.status,
+        o.courier || '',
+        o.trackingNumber || '',
+      ]),
+    ];
+    downloadCsvFile('zenvora-orders.csv', rows);
   }
 
   return (
@@ -509,6 +717,11 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
               { id: 'overview', label: 'Overview', icon: BarChart3 },
               { id: 'products', label: `Products (${myProducts.length})`, icon: Package },
               { id: 'orders', label: `Orders (${myOrders.length})`, icon: ShoppingBag },
+              {
+                id: 'qa',
+                label: stats.openQaCount > 0 ? `Q&A & Disputes (${stats.openQaCount})` : 'Q&A & Disputes',
+                icon: MessageSquare,
+              },
               { id: 'finance', label: 'Earnings & Payouts', icon: DollarSign },
               { id: 'store', label: 'Store Branding', icon: Store },
             ] as const
@@ -544,6 +757,98 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
                 <div className="text-xl font-extrabold text-[#1E291F] mt-1 tabular-nums">{kpi.val}</div>
               </div>
             ))}
+          </div>
+
+          <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-5">
+            <div className="text-xs font-bold text-[#354436] mb-3">
+              Order Fulfillment Pipeline (Shopify & Daraz Style)
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {(
+                [
+                  { id: 'pending', label: 'New / Pending', count: stats.pipeline.pending },
+                  { id: 'processing', label: 'Packed / Confirmed', count: stats.pipeline.processing },
+                  { id: 'shipped', label: 'In Transit', count: stats.pipeline.shipped },
+                  { id: 'delivered', label: 'Delivered', count: stats.pipeline.delivered },
+                ] as const
+              ).map((stage) => (
+                <button
+                  key={stage.id}
+                  type="button"
+                  onClick={() => {
+                    setOrderStatusFilter(stage.id);
+                    setTab('orders');
+                  }}
+                  className="p-3.5 rounded-xl bg-[#FFF8E6] border border-[#E6D9B8] text-left hover:border-[#4D694E] transition-colors"
+                >
+                  <div className="text-[11px] font-semibold text-[#667567]">{stage.label}</div>
+                  <div className="text-2xl font-extrabold text-[#1E291F] tabular-nums mt-0.5">
+                    {stage.count}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 space-y-3">
+              <h2 className="text-base font-bold text-[#1E291F] flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600" />
+                Low Stock Alerts ({stats.lowStockProducts.length})
+              </h2>
+              {stats.lowStockProducts.length === 0 ? (
+                <p className="text-sm text-[#667567]">All products are well stocked above 5 units.</p>
+              ) : (
+                <div className="space-y-2">
+                  {stats.lowStockProducts.slice(0, 5).map((p) => (
+                    <div
+                      key={p.id}
+                      className="p-3 rounded-xl bg-[#FFF8E6] border border-[#E6D9B8] flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#1E291F] truncate">{p.name}</div>
+                        <div className="text-red-600 font-semibold tabular-nums">
+                          {p.stock === 0 ? 'Out of stock' : `Only ${p.stock} left`}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openEditProductModal(p)}
+                        className="px-3 py-1.5 rounded-lg bg-[#4D694E] text-[#FFF3D5] font-bold shrink-0"
+                      >
+                        Restock
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 space-y-3">
+              <h2 className="text-base font-bold text-[#1E291F]">Top Selling Products</h2>
+              {stats.topSellingProducts.length === 0 ? (
+                <p className="text-sm text-[#667567]">Add products to track top performers.</p>
+              ) : (
+                <div className="space-y-2">
+                  {stats.topSellingProducts.map((p) => (
+                    <div
+                      key={p.id}
+                      className="p-3 rounded-xl bg-[#FFF8E6] border border-[#E6D9B8] flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#1E291F] truncate">{p.name}</div>
+                        <div className="text-[#667567] tabular-nums">
+                          {formatPkr(p.discountPricePkr || p.pricePkr)} · Stock: {p.stock}
+                        </div>
+                      </div>
+                      <span className="font-bold text-[#4D694E] tabular-nums shrink-0">
+                        {p.soldCount ?? 0} sold
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6">
@@ -584,16 +889,38 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
 
       {tab === 'products' && (
         <div className="space-y-4">
-          <div className="flex justify-between items-center">
+          <div className="flex flex-wrap justify-between items-center gap-3">
             <h2 className="text-lg font-bold text-[#1E291F]">Your Product Catalog</h2>
-            <button
-              type="button"
-              onClick={openNewProductModal}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#4D694E] text-[#FFF3D5] text-xs font-bold hover:bg-[#3B523C] transition-colors"
-            >
-              <Plus className="w-4 h-4" />
-              Add Product
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#667567] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={prodSearch}
+                  onChange={(e) => setProdSearch(e.target.value)}
+                  placeholder="Search SKU or name..."
+                  className="pl-8 pr-3 py-2 rounded-xl border border-[#D6C79E] bg-[#FFFDF7] text-xs text-[#1E291F] placeholder:text-[#8B988C] focus:outline-none focus:border-[#4D694E]"
+                />
+              </div>
+              {myProducts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleExportProductsCsv}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#D6C79E] bg-[#FFFDF7] text-xs font-semibold text-[#354436] hover:border-[#4D694E] hover:text-[#4D694E]"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Export CSV
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={openNewProductModal}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#4D694E] text-[#FFF3D5] text-xs font-bold hover:bg-[#3B523C] transition-colors"
+              >
+                <Plus className="w-4 h-4" />
+                Add Product
+              </button>
+            </div>
           </div>
 
           <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl overflow-x-auto">
@@ -609,21 +936,33 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFE4C6] tabular-nums text-[#354436]">
-                {myProducts.map((p) => (
+                {filteredProducts.map((p) => (
                   <tr key={p.id}>
                     <td className="px-4 py-3 font-semibold text-[#1E291F]">{p.name}</td>
                     <td className="px-4 py-3 font-mono text-xs text-[#667567]">{p.sku}</td>
                     <td className="px-4 py-3 font-semibold text-[#4D694E]">
                       {formatPkr(p.discountPricePkr || p.pricePkr)}
                     </td>
-                    <td className="px-4 py-3">{p.stock}</td>
+                    <td className="px-4 py-3">
+                      <span className={p.stock <= 5 ? 'text-red-600 font-bold' : ''}>{p.stock}</span>
+                    </td>
                     <td className="px-4 py-3 capitalize">{p.approvalStatus}</td>
-                    <td className="px-4 py-3 text-right space-x-2">
+                    <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => openDuplicateProductModal(p)}
+                        className="p-1.5 rounded-lg border border-[#E6D9B8] bg-[#FFF8E6] text-[#354436] hover:border-[#4D694E] hover:text-[#4D694E]"
+                        aria-label={`Duplicate ${p.name}`}
+                        title="Duplicate product"
+                      >
+                        <Copy className="w-4 h-4" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => openEditProductModal(p)}
                         className="p-1.5 rounded-lg border border-[#E6D9B8] bg-[#FFF8E6] text-[#354436] hover:border-[#4D694E] hover:text-[#4D694E]"
                         aria-label={`Edit ${p.name}`}
+                        title="Edit product"
                       >
                         <Edit3 className="w-4 h-4" />
                       </button>
@@ -632,6 +971,7 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
                         onClick={() => void handleDeleteProduct(p.id)}
                         className="p-1.5 rounded-lg border border-[#E6D9B8] bg-[#FFF8E6] text-red-600 hover:bg-red-50"
                         aria-label={`Delete ${p.name}`}
+                        title="Delete product"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -706,13 +1046,17 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
 
             <div className="grid grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-[#354436] mb-1">Price (PKR)</label>
+                <label className="block text-xs font-semibold text-[#354436] mb-1">
+                  Price (PKR {MIN_PRODUCT_PRICE_PKR}–{MAX_PRODUCT_PRICE_PKR.toLocaleString('en-PK')})
+                </label>
                 <input
                   type="number"
                   required
-                  min={1}
+                  min={MIN_PRODUCT_PRICE_PKR}
+                  max={MAX_PRODUCT_PRICE_PKR}
                   value={pPrice}
                   onChange={(e) => setPPrice(e.target.value)}
+                  placeholder={`${MIN_PRODUCT_PRICE_PKR} - ${MAX_PRODUCT_PRICE_PKR}`}
                   className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm tabular-nums focus:outline-none focus:border-[#4D694E]"
                 />
               </div>
@@ -720,10 +1064,11 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
                 <label className="block text-xs font-semibold text-[#354436] mb-1">Discount Price</label>
                 <input
                   type="number"
-                  min={0}
+                  min={MIN_PRODUCT_PRICE_PKR}
+                  max={MAX_PRODUCT_PRICE_PKR}
                   value={pDiscount}
                   onChange={(e) => setPDiscount(e.target.value)}
-                  placeholder="Optional"
+                  placeholder={`Optional (${MIN_PRODUCT_PRICE_PKR}–${MAX_PRODUCT_PRICE_PKR})`}
                   className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] placeholder:text-[#8B988C] text-sm tabular-nums focus:outline-none focus:border-[#4D694E]"
                 />
               </div>
@@ -753,7 +1098,7 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
                     Sale Price: <strong className="font-bold">{formatPkr(effectiveUnitPrice)}</strong>
                   </span>
                   <span>
-                    Zenvora Commission (10%): <strong className="font-bold">-{formatPkr(commissionFee)}</strong>
+                    Owner Commission (10%): <strong className="font-bold">-{formatPkr(commissionFee)}</strong>
                   </span>
                   <span>
                     Your Net Earnings (90%): <strong className="font-extrabold text-[#4D694E]">{formatPkr(sellerNet)}</strong>
@@ -762,24 +1107,90 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
               );
             })()}
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-[#354436] mb-1">Sizes (comma-separated)</label>
-                <input
-                  type="text"
-                  value={pSizes}
-                  onChange={(e) => setPSizes(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm focus:outline-none focus:border-[#4D694E]"
-                />
+            <div className="space-y-3 p-4 rounded-xl bg-[#FFF8E6] border border-[#E6D9B8]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-[#354436]">
+                  Product Sizes / Measurements (comma-separated)
+                </label>
+                <span className="text-[11px] text-[#667567]">
+                  Write any sizes (e.g. S, M, L, XL · 40, 41, 42 · 500g, 1kg · 15-inch)
+                </span>
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#354436] mb-1">Colors (comma-separated)</label>
-                <input
-                  type="text"
-                  value={pColors}
-                  onChange={(e) => setPColors(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm focus:outline-none focus:border-[#4D694E]"
-                />
+
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { label: 'S, M, L, XL', val: 'S, M, L, XL' },
+                  { label: 'XS–XXL', val: 'XS, S, M, L, XL, XXL' },
+                  { label: 'Shoes (39–44)', val: '39, 40, 41, 42, 43, 44' },
+                  { label: 'Weight (250g, 500g, 1kg)', val: '250g, 500g, 1kg' },
+                  { label: 'Small, Medium, Large', val: 'Small, Medium, Large' },
+                  { label: 'Free Size', val: 'Free Size' },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => setPSizes(preset.val)}
+                    className={`px-2.5 py-1 rounded-md border text-[11px] font-semibold transition-colors ${
+                      pSizes.trim() === preset.val
+                        ? 'bg-[#4D694E] text-[#FFF3D5] border-[#4D694E]'
+                        : 'bg-[#FFFDF7] text-[#354436] border-[#D6C79E] hover:border-[#4D694E]'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <input
+                    type="text"
+                    value={pSizes}
+                    onChange={(e) => setPSizes(e.target.value)}
+                    placeholder="e.g. S, M, L, XL or 42cm x 30cm"
+                    className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-[#1E291F] placeholder:text-[#8B988C] text-sm focus:outline-none focus:border-[#4D694E]"
+                  />
+                  {(() => {
+                    const sizeTags = pSizes.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 12);
+                    if (sizeTags.length === 0) return null;
+                    return (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {sizeTags.map((tag, idx) => (
+                          <span
+                            key={`${tag}-${idx}`}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#EEF3EE] border border-[#C5D5C6] text-[#263627] text-[11px] font-semibold"
+                          >
+                            {tag}
+                            <button
+                              type="button"
+                              aria-label={`Remove size ${tag}`}
+                              onClick={() => {
+                                const next = sizeTags.filter((_, i) => i !== idx);
+                                setPSizes(next.join(', '));
+                              }}
+                              className="text-[#667567] hover:text-red-600 font-bold leading-none"
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#354436] mb-1 sm:sr-only">
+                    Colors (comma-separated)
+                  </label>
+                  <input
+                    type="text"
+                    value={pColors}
+                    onChange={(e) => setPColors(e.target.value)}
+                    placeholder="Colors: e.g. Black, White, Olive"
+                    className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-[#1E291F] placeholder:text-[#8B988C] text-sm focus:outline-none focus:border-[#4D694E]"
+                  />
+                </div>
               </div>
             </div>
 
@@ -941,12 +1352,49 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
 
       {tab === 'orders' && (
         <div className="space-y-4">
-          {myOrders.length === 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: 'all', label: 'All Orders' },
+                  { id: 'pending', label: 'Pending' },
+                  { id: 'processing', label: 'Confirmed / Packed' },
+                  { id: 'shipped', label: 'In Transit' },
+                  { id: 'delivered', label: 'Delivered' },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setOrderStatusFilter(f.id)}
+                  className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                    orderStatusFilter === f.id
+                      ? 'bg-[#4D694E] text-[#FFF3D5] border-[#4D694E]'
+                      : 'bg-[#FFFDF7] text-[#354436] border-[#D6C79E] hover:border-[#4D694E]'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+            {myOrders.length > 0 && (
+              <button
+                type="button"
+                onClick={handleExportOrdersCsv}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#D6C79E] bg-[#FFFDF7] text-xs font-semibold text-[#354436] hover:border-[#4D694E] hover:text-[#4D694E]"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Export Orders CSV
+              </button>
+            )}
+          </div>
+
+          {filteredOrders.length === 0 ? (
             <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-10 text-center text-sm text-[#667567]">
-              No seller orders assigned to your store yet.
+              No seller orders match this status filter yet.
             </div>
           ) : (
-            myOrders.map((sub) => {
+            filteredOrders.map((sub) => {
               const deliveryMeta = getDeliveryOptionMeta(sub.deliveryMethod);
               const draft = trackingDrafts[sub.id] || {
                 courier: sub.courier || deliveryMeta.courierLabel,
@@ -1201,9 +1649,143 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
         </div>
       )}
 
+      {tab === 'qa' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-7 bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 space-y-4">
+            <h2 className="text-base font-bold text-[#1E291F]">
+              Customer Product Q&A Inbox ({myQuestions.length})
+            </h2>
+            {myQuestions.length === 0 ? (
+              <p className="text-sm text-[#667567]">
+                No customer questions received on your products yet.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {myQuestions.map((qItem) => (
+                  <div
+                    key={qItem.id}
+                    className="p-4 rounded-xl bg-[#FFF8E6] border border-[#E6D9B8] space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-[#4D694E] truncate">{qItem.productName}</span>
+                      <span
+                        className={`font-bold uppercase text-[10px] ${
+                          qItem.status === 'open' ? 'text-amber-700' : 'text-emerald-700'
+                        }`}
+                      >
+                        {qItem.status}
+                      </span>
+                    </div>
+                    <p className="text-sm font-semibold text-[#1E291F]">Q: {qItem.question}</p>
+                    <div className="text-[11px] text-[#667567]">
+                      Asked by {qItem.customerName} · {formatTimestamp(qItem.createdAt)}
+                    </div>
+
+                    {qItem.answer ? (
+                      <div className="pt-2 border-t border-[#E6D9B8] text-xs text-[#263627]">
+                        <span className="font-bold text-[#4D694E]">Your Reply: </span>
+                        {qItem.answer}
+                      </div>
+                    ) : (
+                      <div className="pt-2 border-t border-[#E6D9B8] flex gap-2">
+                        <input
+                          type="text"
+                          maxLength={600}
+                          value={replyDrafts[qItem.id] || ''}
+                          onChange={(e) =>
+                            setReplyDrafts((prev) => ({ ...prev, [qItem.id]: e.target.value }))
+                          }
+                          placeholder="Type your reply to customer..."
+                          className="flex-1 px-3 py-1.5 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-xs focus:outline-none focus:border-[#4D694E]"
+                        />
+                        <button
+                          type="button"
+                          disabled={replyBusyId === qItem.id || !(replyDrafts[qItem.id] || '').trim()}
+                          onClick={() => void handleAnswerQuestion(qItem)}
+                          className="px-3.5 py-1.5 rounded-lg bg-[#4D694E] text-[#FFF3D5] text-xs font-bold hover:bg-[#3B523C] disabled:opacity-50"
+                        >
+                          {replyBusyId === qItem.id ? 'Sending...' : 'Reply'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="lg:col-span-5 space-y-5">
+            <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 space-y-3">
+              <h2 className="text-base font-bold text-[#1E291F]">
+                Refund Requests ({myRefunds.length})
+              </h2>
+              {myRefunds.length === 0 ? (
+                <p className="text-xs text-[#667567]">No return/refund requests on your orders.</p>
+              ) : (
+                <div className="space-y-2.5">
+                  {myRefunds.map((refItem) => (
+                    <div
+                      key={refItem.id}
+                      className="p-3 rounded-xl bg-[#FFF8E6] border border-[#E6D9B8] text-xs space-y-1"
+                    >
+                      <div className="flex justify-between font-bold text-[#1E291F]">
+                        <span>Amount: {formatPkr(refItem.amountPkr)}</span>
+                        <span className="uppercase text-[#4D694E]">{refItem.status}</span>
+                      </div>
+                      <p className="text-[#475648]">{refItem.reason}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 space-y-3">
+              <h2 className="text-base font-bold text-[#1E291F]">
+                Order Disputes ({myDisputes.length})
+              </h2>
+              {myDisputes.length === 0 ? (
+                <p className="text-xs text-[#667567]">No buyer disputes filed against your store.</p>
+              ) : (
+                <div className="space-y-2.5">
+                  {myDisputes.map((dsp) => (
+                    <div
+                      key={dsp.id}
+                      className="p-3 rounded-xl bg-[#FFF8E6] border border-[#E6D9B8] text-xs space-y-1"
+                    >
+                      <div className="flex justify-between font-bold text-[#1E291F]">
+                        <span>{dsp.subject}</span>
+                        <span className="uppercase text-[#4D694E]">
+                          {dsp.status.replace('_', ' ')}
+                        </span>
+                      </div>
+                      <p className="text-[#475648]">{dsp.description}</p>
+                      {dsp.resolution && (
+                        <p className="text-[#263627] font-semibold">Resolution: {dsp.resolution}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {tab === 'store' && (
         <form onSubmit={handleSaveStoreBranding} className="max-w-2xl bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 space-y-4">
-          <h2 className="text-base font-bold text-[#1E291F]">Storefront Branding</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-[#1E291F]">Storefront Branding</h2>
+            {onVisitStore && firebaseUser && (
+              <button
+                type="button"
+                onClick={() => onVisitStore(firebaseUser.uid)}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-[#4D694E] hover:underline"
+              >
+                Preview Public Storefront
+                <ExternalLink className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
           <div>
             <label className="block text-xs font-semibold text-[#354436] mb-1">Store Display Name</label>
             <input
@@ -1215,19 +1797,47 @@ export function SellerDashboardView({ onNavigate }: SellerDashboardViewProps) {
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-[#354436] mb-1">City</label>
-            <input
-              type="text"
+            <label className="block text-xs font-semibold text-[#354436] mb-1">Hub City (Pakistan)</label>
+            <select
               value={sCity}
               onChange={(e) => setSCity(e.target.value)}
               className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm focus:outline-none focus:border-[#4D694E]"
-            />
+            >
+              {PAKISTAN_CITIES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-[#354436] mb-1">Store Logo URL (Optional)</label>
+              <input
+                type="url"
+                value={sLogoUrl}
+                onChange={(e) => setSLogoUrl(e.target.value)}
+                placeholder="https://..."
+                className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] placeholder:text-[#8B988C] text-xs focus:outline-none focus:border-[#4D694E]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#354436] mb-1">Store Banner URL (Optional)</label>
+              <input
+                type="url"
+                value={sBannerUrl}
+                onChange={(e) => setSBannerUrl(e.target.value)}
+                placeholder="https://..."
+                className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] placeholder:text-[#8B988C] text-xs focus:outline-none focus:border-[#4D694E]"
+              />
+            </div>
           </div>
           <div>
             <label className="block text-xs font-semibold text-[#354436] mb-1">Store Description</label>
             <textarea
               rows={3}
               required
+              minLength={5}
               value={sDesc}
               onChange={(e) => setSDesc(e.target.value)}
               className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] text-sm focus:outline-none focus:border-[#4D694E]"

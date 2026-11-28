@@ -116,17 +116,21 @@ export function SellerRegisterView({ onNavigate, onOpenAuth }: SellerRegisterVie
     try {
       const batch = writeBatch(db);
       const now = serverTimestamp();
+      const rawSlug = slugify(storeName);
+      const safeSlug = rawSlug.length >= 2 ? rawSlug : `store-${firebaseUser.uid.slice(0, 6).toLowerCase()}`;
+      const resolvedFullName = (fullName.trim() || firebaseUser.displayName || 'Zenvora Seller').slice(0, 100);
+      const resolvedEmail = (email.trim() || firebaseUser.email || '').slice(0, 180);
 
       batch.set(doc(db, 'sellers', firebaseUser.uid), {
         uid: firebaseUser.uid,
-        fullName: fullName.trim().slice(0, 100),
-        email: (email.trim() || firebaseUser.email || '').slice(0, 180),
+        fullName: resolvedFullName,
+        email: resolvedEmail,
         phone: phone.trim().slice(0, 24),
         storeName: storeName.trim().slice(0, 80),
         storeDescription: storeDescription.trim().slice(0, 600),
         businessAddress: businessAddress.trim().slice(0, 300),
         verificationDocRef: verificationDocRef.trim().slice(0, 240),
-        status: 'pending',
+        status: 'approved',
         commissionRate: 10,
         createdAt: now,
         updatedAt: now,
@@ -135,17 +139,16 @@ export function SellerRegisterView({ onNavigate, onOpenAuth }: SellerRegisterVie
       batch.set(doc(db, 'stores', firebaseUser.uid), {
         sellerId: firebaseUser.uid,
         storeName: storeName.trim().slice(0, 80),
-        slug: slugify(storeName),
+        slug: safeSlug,
         description: storeDescription.trim().slice(0, 600),
-        status: 'pending',
+        status: 'approved',
         rating: 5,
         totalSales: 0,
         createdAt: now,
         updatedAt: now,
       });
 
-      await batch.commit();
-      await setDoc(doc(db, 'seller_balances', firebaseUser.uid), {
+      batch.set(doc(db, 'seller_balances', firebaseUser.uid), {
         sellerId: firebaseUser.uid,
         pendingBalancePkr: 0,
         availableBalancePkr: 0,
@@ -154,6 +157,9 @@ export function SellerRegisterView({ onNavigate, onOpenAuth }: SellerRegisterVie
         totalWithdrawnPkr: 0,
         updatedAt: now,
       });
+
+      await batch.commit();
+      onNavigate('seller-dashboard');
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `sellers/${firebaseUser.uid}`);
     } finally {
@@ -166,9 +172,9 @@ export function SellerRegisterView({ onNavigate, onOpenAuth }: SellerRegisterVie
       <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 sm:p-8 space-y-6">
         <div>
           <div className="text-xs font-semibold text-[#4D694E] mb-1">Zenvora Seller Center</div>
-          <h1 className="text-2xl font-extrabold text-[#1E291F]">Apply to Become a Seller</h1>
+          <h1 className="text-2xl font-extrabold text-[#1E291F]">Open Your Store & Start Selling</h1>
           <p className="text-sm text-[#475648] mt-1">
-            Sell nationwide across Pakistan with automated 10% commission tracking and multi-vendor order splitting.
+            Create your seller store instantly and list products across Pakistan. A fixed 10% Zenvora platform commission is deducted automatically from each sale (you keep 90%).
           </p>
         </div>
 
@@ -272,7 +278,7 @@ export function SellerRegisterView({ onNavigate, onOpenAuth }: SellerRegisterVie
             disabled={submitting}
             className="px-6 py-3 rounded-xl bg-[#4D694E] text-[#FFF3D5] text-sm font-bold hover:bg-[#3B523C] disabled:opacity-60 transition-colors"
           >
-            {submitting ? 'Submitting Application...' : 'Submit Seller Application'}
+            {submitting ? 'Activating Store...' : 'Activate Store & Start Selling'}
           </button>
         </form>
       </div>

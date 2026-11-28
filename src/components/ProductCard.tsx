@@ -1,4 +1,4 @@
-import { Heart, ShoppingBag, Star, Truck, Zap } from 'lucide-react';
+import { Eye, Heart, Scale, ShoppingBag, Star, Truck, Zap } from 'lucide-react';
 import { computeDiscountPercent, effectivePrice, formatPkr } from '../lib/formatters';
 import type { Product } from '../types/marketplace';
 import { useMarketplace } from '../context/MarketplaceContext';
@@ -10,8 +10,17 @@ interface ProductCardProps {
 }
 
 export function ProductCard({ product, onSelect }: ProductCardProps) {
-  const { addToCart, toggleWishlist, wishlistIds, settings } = useMarketplace();
+  const {
+    addToCart,
+    toggleWishlist,
+    wishlistIds,
+    compareIds,
+    toggleCompare,
+    setQuickViewProduct,
+    settings,
+  } = useMarketplace();
   const isWishlisted = wishlistIds.includes(product.id);
+  const isCompared = compareIds.includes(product.id);
   const finalPrice = effectivePrice(product.pricePkr, product.discountPricePkr);
   const discountPct = computeDiscountPercent(product.pricePkr, product.discountPricePkr);
   const outOfStock = product.stock <= 0;
@@ -40,18 +49,43 @@ export function ProductCard({ product, onSelect }: ProductCardProps) {
           </span>
         ) : null}
 
-        <button
-          type="button"
-          onClick={() => void toggleWishlist(product.id)}
-          aria-label={isWishlisted ? `Remove ${product.name} from wishlist` : `Save ${product.name} to wishlist`}
-          className={`absolute top-2.5 right-2.5 w-9 h-9 rounded-lg flex items-center justify-center border transition-colors ${
-            isWishlisted
-              ? 'bg-[#4D694E] text-[#FFF3D5] border-[#4D694E]'
-              : 'bg-[#FFFDF7]/90 text-[#354436] border-[#E6D9B8] hover:text-[#4D694E]'
-          }`}
-        >
-          <Heart className={`w-4 h-4 ${isWishlisted ? 'fill-current' : ''}`} />
-        </button>
+        <div className="absolute top-2.5 right-2.5 flex flex-col gap-1.5">
+          <button
+            type="button"
+            onClick={() => void toggleWishlist(product.id)}
+            aria-label={isWishlisted ? `Remove ${product.name} from wishlist` : `Save ${product.name} to wishlist`}
+            title="Save to Wishlist"
+            className={`w-9 h-9 rounded-lg flex items-center justify-center border transition-colors ${
+              isWishlisted
+                ? 'bg-[#4D694E] text-[#FFF3D5] border-[#4D694E]'
+                : 'bg-[#FFFDF7]/90 text-[#354436] border-[#E6D9B8] hover:text-[#4D694E]'
+            }`}
+          >
+            <Heart className={`w-4 h-4 ${isWishlisted ? 'fill-current' : ''}`} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setQuickViewProduct(product)}
+            aria-label={`Quick view ${product.name}`}
+            title="Quick View"
+            className="w-9 h-9 rounded-lg flex items-center justify-center border bg-[#FFFDF7]/90 text-[#354436] border-[#E6D9B8] hover:text-[#4D694E] hover:border-[#4D694E] transition-colors"
+          >
+            <Eye className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleCompare(product.id)}
+            aria-label={isCompared ? `Remove ${product.name} from compare` : `Compare ${product.name}`}
+            title="Compare Product"
+            className={`w-9 h-9 rounded-lg flex items-center justify-center border transition-colors ${
+              isCompared
+                ? 'bg-[#4D694E] text-[#FFF3D5] border-[#4D694E]'
+                : 'bg-[#FFFDF7]/90 text-[#354436] border-[#E6D9B8] hover:text-[#4D694E]'
+            }`}
+          >
+            <Scale className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
       <div className="p-4 flex-1 flex flex-col justify-between gap-3">
@@ -84,6 +118,14 @@ export function ProductCard({ product, onSelect }: ProductCardProps) {
               {outOfStock ? 'Out of stock' : `${product.stock} in stock`}
             </span>
           </div>
+
+          {product.sizes && product.sizes.length > 0 && product.sizes[0] !== 'Standard' && product.sizes[0] !== 'Default' && (
+            <div className="mt-1.5 text-[11px] text-[#475648] truncate">
+              <span className="font-semibold text-[#354436]">Sizes:</span>{' '}
+              {product.sizes.slice(0, 4).join(', ')}
+              {product.sizes.length > 4 ? ` +${product.sizes.length - 4}` : ''}
+            </div>
+          )}
 
           {freeDelivery && !outOfStock && (
             <div className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-[#4D694E]">

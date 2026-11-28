@@ -90,7 +90,7 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
               mode === 'login'
                 ? 'Sign in to Zenvora'
                 : mode === 'signup'
-                ? 'Create your customer account'
+                ? 'Create your Zenvora account'
                 : 'Reset your password'
             }
             italicWords={['Zenvora', 'account', 'password']}
@@ -99,6 +99,11 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
             triggerOnView={false}
             className="text-xl font-bold text-[#1E291F]"
           />
+          {mode === 'signup' && (
+            <p className="text-xs text-[#667567] mt-1">
+              Shop nationwide or open your own seller store (10% platform commission per sale).
+            </p>
+          )}
         </div>
 
         {firebaseUser && !firebaseUser.emailVerified && (

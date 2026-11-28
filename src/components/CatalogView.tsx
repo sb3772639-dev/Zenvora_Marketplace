@@ -8,7 +8,12 @@ import {
   Star,
 } from 'lucide-react';
 import { useMarketplace } from '../context/MarketplaceContext';
-import { effectivePrice, formatPkr } from '../lib/formatters';
+import {
+  effectivePrice,
+  formatPkr,
+  MAX_PRODUCT_PRICE_PKR,
+  MIN_PRODUCT_PRICE_PKR,
+} from '../lib/formatters';
 import type { Product } from '../types/marketplace';
 import { KineticText } from './KineticText';
 import { ProductCard } from './ProductCard';
@@ -26,10 +31,10 @@ interface CatalogViewProps {
 const PAGE_SIZE = 12;
 
 const PRICE_PRESETS = [
-  { id: 'all', label: 'Any Price', min: '', max: '' },
-  { id: 'under-5k', label: 'Under PKR 5,000', min: '', max: '5000' },
+  { id: 'all', label: 'Any Price (100 – 40,000)', min: '', max: '' },
+  { id: 'under-5k', label: 'PKR 100 – 5,000', min: '100', max: '5000' },
   { id: '5k-15k', label: 'PKR 5,000 – 15,000', min: '5000', max: '15000' },
-  { id: 'over-15k', label: 'Over PKR 15,000', min: '15000', max: '' },
+  { id: '15k-40k', label: 'PKR 15,000 – 40,000', min: '15000', max: '40000' },
 ];
 
 export function CatalogView({
@@ -282,24 +287,26 @@ export function CatalogView({
             <div className="grid grid-cols-2 gap-2 mb-2.5">
               <input
                 type="number"
-                min={0}
+                min={MIN_PRODUCT_PRICE_PKR}
+                max={MAX_PRODUCT_PRICE_PKR}
                 value={minPrice}
                 onChange={(e) => {
                   setMinPrice(e.target.value);
                   setPage(1);
                 }}
-                placeholder="Min PKR"
+                placeholder={`Min ${MIN_PRODUCT_PRICE_PKR}`}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-sm tabular-nums focus:outline-none focus:border-[#4D694E]"
               />
               <input
                 type="number"
-                min={0}
+                min={MIN_PRODUCT_PRICE_PKR}
+                max={MAX_PRODUCT_PRICE_PKR}
                 value={maxPrice}
                 onChange={(e) => {
                   setMaxPrice(e.target.value);
                   setPage(1);
                 }}
-                placeholder="Max PKR"
+                placeholder={`Max ${MAX_PRODUCT_PRICE_PKR.toLocaleString('en-PK')}`}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-sm tabular-nums focus:outline-none focus:border-[#4D694E]"
               />
             </div>

@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
   CreditCard,
+  LocateFixed,
   Lock,
   ShieldCheck,
   Store,
@@ -11,6 +12,7 @@ import {
 import {
   doc,
   getDoc,
+  increment,
   serverTimestamp,
   writeBatch,
 } from 'firebase/firestore';
@@ -19,6 +21,7 @@ import { useMarketplace } from '../context/MarketplaceContext';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   DELIVERY_OPTIONS,
+  detectBrowserLocation,
   generateDeliveryPin,
   getDeliveryFeePkr,
   getDeliveryOptionMeta,
@@ -56,6 +59,12 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
     cartTotalPkr,
     deliveryMethod,
     setDeliveryMethod,
+    deliveryLocation,
+    setDeliveryLocation,
+    preferredPaymentMethod,
+    setPreferredPaymentMethod,
+    orderNote,
+    setOrderNote,
     clearCart,
     refreshPublicCatalog,
   } = useMarketplace();
@@ -63,12 +72,27 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
   const [fullName, setFullName] = useState(
     customerProfile?.fullName || firebaseUser?.displayName || ''
   );
-  const [phone, setPhone] = useState(customerProfile?.phone || '');
+  const [phone, setPhone] = useState(deliveryLocation.phone || customerProfile?.phone || '');
   const [email, setEmail] = useState(customerProfile?.email || firebaseUser?.email || '');
-  const [city, setCity] = useState(customerProfile?.city || 'Lahore');
-  const [address, setAddress] = useState(customerProfile?.address || '');
-  const [postalCode, setPostalCode] = useState(customerProfile?.postalCode || '');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cod');
+  const [city, setCity] = useState(deliveryLocation.city || customerProfile?.city || 'Karachi');
+  const [address, setAddress] = useState(deliveryLocation.address || customerProfile?.address || '');
+  const [postalCode, setPostalCode] = useState(
+    deliveryLocation.postalCode || customerProfile?.postalCode || ''
+  );
+  const [locatingGps, setLocatingGps] = useState(false);
+  const [gpsStatus, setGpsStatus] = useState<string | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(preferredPaymentMethod || 'cod');
+
+  useEffect(() => {
+    setPaymentMethod(preferredPaymentMethod || 'cod');
+  }, [preferredPaymentMethod]);
+
+  useEffect(() => {
+    if (deliveryLocation.city) setCity(deliveryLocation.city);
+    if (deliveryLocation.address) setAddress(deliveryLocation.address);
+    if (deliveryLocation.postalCode) setPostalCode(deliveryLocation.postalCode);
+    if (deliveryLocation.phone) setPhone(deliveryLocation.phone);
+  }, [deliveryLocation.city, deliveryLocation.address, deliveryLocation.postalCode, deliveryLocation.phone]);
   const [placingOrder, setPlacingOrder] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [completedOrder, setCompletedOrder] = useState<{
@@ -343,16 +367,6 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
           soldCount: (prodData.soldCount ?? 0) + item.quantity,
           updatedAt: now,
         });
-
-        const invRef = doc(db, 'inventory', item.productId);
-        const invSnap = await getDoc(invRef);
-        if (invSnap.exists()) {
-          const invStock = (invSnap.data() as { stock: number }).stock;
-          batch.update(invRef, {
-            stock: Math.max(0, invStock - item.quantity),
-            updatedAt: now,
-          });
-        }
       }
 
       const sellerIds = sellerGroups.map((g) => g.sellerId);
@@ -377,6 +391,7 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
         shippingPkr: calcJson.shippingPkr,
         discountPkr: calcJson.discountPkr,
         ...(appliedCoupon ? { couponCode: appliedCoupon.code } : {}),
+        ...(orderNote.trim() ? { orderNote: orderNote.trim().slice(0, 300) } : {}),
         totalPkr: calcJson.totalPkr,
         status: 'pending',
         sellerIds,
@@ -478,30 +493,12 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
         });
 
         const balRef = doc(db, 'seller_balances', group.sellerId);
-        const balSnap = await getDoc(balRef);
-        if (balSnap.exists()) {
-          const prev = balSnap.data() as {
-            pendingBalancePkr: number;
-            totalEarnedPkr: number;
-            totalCommissionPaidPkr: number;
-          };
-          batch.update(balRef, {
-            pendingBalancePkr: (prev.pendingBalancePkr ?? 0) + split.netEarningsPkr,
-            totalEarnedPkr: (prev.totalEarnedPkr ?? 0) + split.netEarningsPkr,
-            totalCommissionPaidPkr: (prev.totalCommissionPaidPkr ?? 0) + split.commissionPkr,
-            updatedAt: now,
-          });
-        } else {
-          batch.set(balRef, {
-            sellerId: group.sellerId,
-            pendingBalancePkr: split.netEarningsPkr,
-            availableBalancePkr: 0,
-            totalEarnedPkr: split.netEarningsPkr,
-            totalCommissionPaidPkr: split.commissionPkr,
-            totalWithdrawnPkr: 0,
-            updatedAt: now,
-          });
-        }
+        batch.update(balRef, {
+          pendingBalancePkr: increment(split.netEarningsPkr),
+          totalEarnedPkr: increment(split.netEarningsPkr),
+          totalCommissionPaidPkr: increment(split.commissionPkr),
+          updatedAt: now,
+        });
 
         // Notify Seller
         batch.set(doc(db, 'notifications', generateSafeId('notif')), {
@@ -604,6 +601,56 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
 
       <form onSubmit={handlePlaceOrder} className="grid grid-cols-1 lg:grid-cols-12 gap-8">
         <div className="lg:col-span-7 space-y-6">
+          {/* Delivery & Rider Service Selection (Top) */}
+          <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 space-y-4">
+            <div>
+              <h2 className="text-base font-bold text-[#1E291F] flex items-center gap-2">
+                <Truck className="w-4 h-4 text-[#4D694E]" />
+                Delivery Partner & Rider Charges
+              </h2>
+              <p className="text-xs text-[#667567] mt-1">
+                Choose a local rider (Bykea, InDrive, Yango) or nationwide courier to deliver your parcel.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {DELIVERY_OPTIONS.map((opt) => {
+                const fee = getDeliveryFeePkr(opt.id, cartSubtotalPkr, settings);
+                const selected = deliveryMethod === opt.id;
+                return (
+                  <label
+                    key={opt.id}
+                    className={`block p-3.5 rounded-xl border cursor-pointer transition-colors ${
+                      selected
+                        ? 'border-[#4D694E] bg-[#EEF3EE]'
+                        : 'border-[#E6D9B8] bg-[#FFFDF7] hover:border-[#B8CAB9]'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2.5">
+                        <input
+                          type="radio"
+                          name="deliveryMethod"
+                          checked={selected}
+                          onChange={() => setDeliveryMethod(opt.id)}
+                          className="accent-[#4D694E] mt-1"
+                        />
+                        <div>
+                          <div className="text-sm font-bold text-[#1E291F]">{opt.name}</div>
+                          <div className="text-[11px] font-semibold text-[#4D694E] mt-0.5">{opt.eta}</div>
+                          <div className="text-[11px] text-[#667567] mt-0.5">{opt.description}</div>
+                        </div>
+                      </div>
+                      <span className="text-xs font-extrabold text-[#1E291F] tabular-nums shrink-0">
+                        {fee === 0 ? 'Free' : formatPkr(fee)}
+                      </span>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Saved Address Quick Fill */}
           {customerProfile?.savedAddresses && customerProfile.savedAddresses.length > 0 && (
             <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-5">
@@ -631,10 +678,50 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
 
           {/* Shipping Information */}
           <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 space-y-4">
-            <h2 className="text-base font-bold text-[#1E291F] flex items-center gap-2">
-              <Truck className="w-4 h-4 text-[#4D694E]" />
-              Delivery Details (Pakistan)
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-base font-bold text-[#1E291F] flex items-center gap-2">
+                <Truck className="w-4 h-4 text-[#4D694E]" />
+                Delivery Details (Pakistan)
+              </h2>
+              <button
+                type="button"
+                disabled={locatingGps}
+                onClick={async () => {
+                  setLocatingGps(true);
+                  setGpsStatus(null);
+                  try {
+                    const detected = await detectBrowserLocation();
+                    setCity(detected.city);
+                    setAddress(detected.address);
+                    if (detected.postalCode) setPostalCode(detected.postalCode);
+                    setDeliveryLocation({
+                      ...deliveryLocation,
+                      city: detected.city,
+                      area: detected.area,
+                      address: detected.address,
+                      postalCode: detected.postalCode || postalCode,
+                      phone,
+                      latitude: detected.latitude,
+                      longitude: detected.longitude,
+                    });
+                    setGpsStatus(`Location detected: ${detected.city}`);
+                  } catch (err) {
+                    setGpsStatus(err instanceof Error ? err.message : 'Unable to detect GPS location.');
+                  } finally {
+                    setLocatingGps(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#C5D5C6] bg-[#EEF3EE] text-xs font-bold text-[#263627] hover:border-[#4D694E] disabled:opacity-60 transition-colors"
+              >
+                <LocateFixed className="w-3.5 h-3.5 text-[#4D694E]" />
+                {locatingGps ? 'Detecting GPS...' : 'Detect Current Location'}
+              </button>
+            </div>
+            {gpsStatus && (
+              <div className="p-2.5 rounded-lg bg-[#FFF8E6] border border-[#E6D9B8] text-xs text-[#354436]">
+                {gpsStatus}
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
@@ -699,65 +786,30 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
               />
             </div>
 
-            <div className="w-48">
-              <label className="block text-xs font-semibold text-[#354436] mb-1">Postal Code</label>
-              <input
-                type="text"
-                value={postalCode}
-                onChange={(e) => setPostalCode(e.target.value)}
-                placeholder="54000"
-                className="w-full px-3.5 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] placeholder:text-[#8B988C] text-sm font-mono focus:outline-none focus:border-[#4D694E]"
-              />
-            </div>
-          </div>
-
-          {/* Delivery & Rider Service Selection */}
-          <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 space-y-4">
-            <div>
-              <h2 className="text-base font-bold text-[#1E291F] flex items-center gap-2">
-                <Truck className="w-4 h-4 text-[#4D694E]" />
-                Delivery Partner & Rider Charges
-              </h2>
-              <p className="text-xs text-[#667567] mt-1">
-                Choose a local rider (Bykea, InDrive, Yango) or nationwide courier to deliver your parcel.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {DELIVERY_OPTIONS.map((opt) => {
-                const fee = getDeliveryFeePkr(opt.id, cartSubtotalPkr, settings);
-                const selected = deliveryMethod === opt.id;
-                return (
-                  <label
-                    key={opt.id}
-                    className={`block p-3.5 rounded-xl border cursor-pointer transition-colors ${
-                      selected
-                        ? 'border-[#4D694E] bg-[#EEF3EE]'
-                        : 'border-[#E6D9B8] bg-[#FFFDF7] hover:border-[#B8CAB9]'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-start gap-2.5">
-                        <input
-                          type="radio"
-                          name="deliveryMethod"
-                          checked={selected}
-                          onChange={() => setDeliveryMethod(opt.id)}
-                          className="accent-[#4D694E] mt-1"
-                        />
-                        <div>
-                          <div className="text-sm font-bold text-[#1E291F]">{opt.name}</div>
-                          <div className="text-[11px] font-semibold text-[#4D694E] mt-0.5">{opt.eta}</div>
-                          <div className="text-[11px] text-[#667567] mt-0.5">{opt.description}</div>
-                        </div>
-                      </div>
-                      <span className="text-xs font-extrabold text-[#1E291F] tabular-nums shrink-0">
-                        {fee === 0 ? 'Free' : formatPkr(fee)}
-                      </span>
-                    </div>
-                  </label>
-                );
-              })}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-[#354436] mb-1">Postal Code</label>
+                <input
+                  type="text"
+                  value={postalCode}
+                  onChange={(e) => setPostalCode(e.target.value)}
+                  placeholder="75500"
+                  className="w-full px-3.5 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] placeholder:text-[#8B988C] text-sm font-mono focus:outline-none focus:border-[#4D694E]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#354436] mb-1">
+                  Order / Gift Note (Optional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={300}
+                  value={orderNote}
+                  onChange={(e) => setOrderNote(e.target.value)}
+                  placeholder="Call before arrival, gift message, etc."
+                  className="w-full px-3.5 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] placeholder:text-[#8B988C] text-sm focus:outline-none focus:border-[#4D694E]"
+                />
+              </div>
             </div>
           </div>
 
@@ -783,7 +835,10 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
                       name="paymentMethod"
                       checked={paymentMethod === 'cod'}
                       disabled={!settings.codEnabled}
-                      onChange={() => setPaymentMethod('cod')}
+                      onChange={() => {
+                        setPaymentMethod('cod');
+                        setPreferredPaymentMethod('cod');
+                      }}
                       className="accent-[#4D694E]"
                     />
                     <div>
@@ -815,7 +870,10 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
                       name="paymentMethod"
                       checked={paymentMethod === 'jazzcash'}
                       disabled={!jcConfigured || !settings.jazzcashEnabled}
-                      onChange={() => setPaymentMethod('jazzcash')}
+                      onChange={() => {
+                        setPaymentMethod('jazzcash');
+                        setPreferredPaymentMethod('jazzcash');
+                      }}
                       className="accent-[#4D694E]"
                     />
                     <div>
@@ -849,7 +907,10 @@ export function CheckoutView({ onNavigate, onOpenAuth }: CheckoutViewProps) {
                       name="paymentMethod"
                       checked={paymentMethod === 'easypaisa'}
                       disabled={!epConfigured || !settings.easypaisaEnabled}
-                      onChange={() => setPaymentMethod('easypaisa')}
+                      onChange={() => {
+                        setPaymentMethod('easypaisa');
+                        setPreferredPaymentMethod('easypaisa');
+                      }}
                       className="accent-[#4D694E]"
                     />
                     <div>

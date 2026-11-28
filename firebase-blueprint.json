@@ -122,8 +122,8 @@
         "categoryId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "categoryName": { "type": "string", "maxLength": 64 },
         "brand": { "type": "string", "maxLength": 64 },
-        "pricePkr": { "type": "number" },
-        "discountPricePkr": { "type": "number" },
+        "pricePkr": { "type": "number", "description": "Regular product price in PKR (minimum 100, maximum 40000)" },
+        "discountPricePkr": { "type": "number", "description": "Optional discounted sale price in PKR (minimum 100, maximum 40000, strictly less than pricePkr)" },
         "stock": { "type": "number" },
         "images": { "type": "array" },
         "sizes": { "type": "array" },
@@ -232,6 +232,7 @@
         "shippingPkr": { "type": "number" },
         "discountPkr": { "type": "number" },
         "couponCode": { "type": "string", "maxLength": 40 },
+        "orderNote": { "type": "string", "maxLength": 300 },
         "totalPkr": { "type": "number" },
         "status": { "type": "string", "enum": ["pending", "confirmed", "processing", "shipped", "delivered", "cancelled", "refunded"] },
         "sellerIds": { "type": "array" },
@@ -593,6 +594,24 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["email", "type", "createdAt"]
+    },
+    "ProductQuestion": {
+      "title": "ProductQuestion",
+      "description": "Customer question and seller answer on a product page",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productName": { "type": "string", "maxLength": 140 },
+        "sellerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "maxLength": 80 },
+        "question": { "type": "string", "minLength": 5, "maxLength": 400 },
+        "answer": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["open", "answered"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["productId", "productName", "sellerId", "customerId", "customerName", "question", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -623,6 +642,7 @@
     "/disputes/{disputeId}": { "type": "object", "schema": { "$ref": "#/entities/Dispute" }, "description": "Order disputes" },
     "/audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Immutable security audit logs" },
     "/platform_settings/{settingId}": { "schema": { "$ref": "#/entities/PlatformSettings" }, "description": "Global platform configuration" },
-    "/contact_messages/{messageId}": { "schema": { "$ref": "#/entities/ContactMessage" }, "description": "Contact inquiries and newsletter signups" }
+    "/contact_messages/{messageId}": { "schema": { "$ref": "#/entities/ContactMessage" }, "description": "Contact inquiries and newsletter signups" },
+    "/product_questions/{questionId}": { "schema": { "$ref": "#/entities/ProductQuestion" }, "description": "Product Q&A entries between shoppers and sellers" }
   }
 }

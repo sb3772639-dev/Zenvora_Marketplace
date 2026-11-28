@@ -11,7 +11,6 @@ import {
   ShieldCheck,
   Sparkles,
   Store,
-  Tag,
   Truck,
   Users,
 } from 'lucide-react';
@@ -41,7 +40,6 @@ import type {
   Banner,
   Category,
   CommissionRecord,
-  Coupon,
   CustomerProfile,
   Order,
   OrderStatus,
@@ -71,7 +69,6 @@ export function AdminDashboardView() {
   const [commissions, setCommissions] = useState<CommissionRecord[]>([]);
   const [payouts, setPayouts] = useState<PayoutRequest[]>([]);
   const [refunds, setRefunds] = useState<RefundRequest[]>([]);
-  const [coupons, setCoupons] = useState<Coupon[]>([]);
   const [banners, setBanners] = useState<Banner[]>([]);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
@@ -81,10 +78,6 @@ export function AdminDashboardView() {
 
   // Category creation
   const [newCatName, setNewCatName] = useState('');
-  // Coupon creation
-  const [newCouponCode, setNewCouponCode] = useState('');
-  const [newCouponPct, setNewCouponPct] = useState('10');
-  const [newCouponMin, setNewCouponMin] = useState('2000');
 
   // Settings draft
   const [settingsDraft, setSettingsDraft] = useState<PlatformSettings>(settings);
@@ -147,11 +140,6 @@ export function AdminDashboardView() {
         collection(db, 'refunds'),
         (s) => setRefunds(s.docs.map((d) => ({ id: d.id, ...d.data() } as RefundRequest))),
         (err) => handleFirestoreError(err, OperationType.LIST, 'refunds')
-      ),
-      onSnapshot(
-        collection(db, 'coupons'),
-        (s) => setCoupons(s.docs.map((d) => ({ id: d.id, ...d.data() } as Coupon))),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'coupons')
       ),
       onSnapshot(
         collection(db, 'banners'),
@@ -230,7 +218,7 @@ export function AdminDashboardView() {
     try {
       await seedDevelopmentMarketplace(firebaseUser.uid);
       await refreshPublicCatalog();
-      setAdminMsg('Development catalog, stores, coupons, and settings seeded successfully.');
+      setAdminMsg('Development catalog, stores, and settings seeded successfully.');
     } catch (err) {
       setAdminMsg(err instanceof Error ? err.message : 'Seed failed.');
     } finally {
@@ -484,25 +472,6 @@ export function AdminDashboardView() {
     await logAction(`REFUND_${status.toUpperCase()}`, 'refund', refund.id, formatPkr(refund.amountPkr));
   }
 
-  async function handleCreateCoupon(e: React.FormEvent) {
-    e.preventDefault();
-    const code = newCouponCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
-    if (code.length < 3) return;
-    const id = generateSafeId('cpn');
-    await setDoc(doc(db, 'coupons', id), {
-      code,
-      discountType: 'percent',
-      discountValue: Math.max(1, Math.min(80, Number(newCouponPct) || 10)),
-      minOrderPkr: Math.max(0, Number(newCouponMin) || 0),
-      maxDiscountPkr: 5000,
-      isActive: true,
-      usageCount: 0,
-      createdAt: serverTimestamp(),
-    });
-    setNewCouponCode('');
-    await logAction('CREATE_COUPON', 'coupon', id, code);
-  }
-
   async function handleSaveSettings(e: React.FormEvent) {
     e.preventDefault();
     await setDoc(doc(db, 'platform_settings', 'global'), {
@@ -550,7 +519,7 @@ export function AdminDashboardView() {
             { id: 'orders', label: `Orders (${allOrders.length})`, icon: Users },
             { id: 'commissions', label: 'Commissions (10%)', icon: Percent },
             { id: 'payouts', label: `Payouts (${payouts.length})`, icon: DollarSign },
-            { id: 'marketing', label: 'Coupons & Reviews', icon: Tag },
+            { id: 'marketing', label: 'Reviews & Banners', icon: CheckCircle2 },
             { id: 'payments', label: 'Payment Setup', icon: CreditCard },
             { id: 'settings', label: 'Settings', icon: Settings },
             { id: 'logs', label: 'Audit Logs', icon: Activity },
@@ -581,7 +550,7 @@ export function AdminDashboardView() {
               { label: 'Products', val: String(allProducts.length) },
               { label: 'Orders', val: String(allOrders.length) },
               { label: 'Gross Sales', val: formatPkr(metrics.grossSales) },
-              { label: 'Platform Commission', val: formatPkr(metrics.totalCommission) },
+              { label: 'Your 10% Commission', val: formatPkr(metrics.totalCommission) },
             ].map((k) => (
               <div key={k.label} className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-4">
                 <div className="text-xs text-[#667567]">{k.label}</div>
@@ -1080,72 +1049,28 @@ export function AdminDashboardView() {
       )}
 
       {tab === 'marketing' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 space-y-4">
-            <h2 className="text-base font-bold text-[#1E291F]">Promo Coupons</h2>
-            <form onSubmit={handleCreateCoupon} className="grid grid-cols-3 gap-2">
-              <input
-                type="text"
-                required
-                value={newCouponCode}
-                onChange={(e) => setNewCouponCode(e.target.value)}
-                placeholder="CODE20"
-                className="px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] placeholder:text-[#8B988C] text-xs font-mono uppercase focus:outline-none focus:border-[#4D694E]"
-              />
-              <input
-                type="number"
-                required
-                value={newCouponPct}
-                onChange={(e) => setNewCouponPct(e.target.value)}
-                placeholder="% off"
-                className="px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] placeholder:text-[#8B988C] text-xs tabular-nums focus:outline-none focus:border-[#4D694E]"
-              />
-              <button type="submit" className="px-3 py-2 rounded-lg bg-[#4D694E] text-[#FFF3D5] text-xs font-bold hover:bg-[#3B523C] transition-colors">
-                Add Coupon
-              </button>
-            </form>
-            <div className="space-y-2 text-xs">
-              {coupons.map((c) => (
-                <div key={c.id} className="p-3 rounded-xl bg-[#FFF8E6] border border-[#E6D9B8] flex justify-between items-center text-[#354436]">
-                  <div>
-                    <span className="font-mono font-bold text-[#1E291F]">{c.code}</span> · {c.discountValue}
-                    {c.discountType === 'percent' ? '%' : ' PKR'} off (Min {formatPkr(c.minOrderPkr)})
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void updateDoc(doc(db, 'coupons', c.id), { isActive: !c.isActive })}
-                    className="font-semibold text-[#4D694E] hover:underline"
-                  >
-                    {c.isActive ? 'Active' : 'Disabled'}
-                  </button>
+        <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 space-y-4">
+          <h2 className="text-base font-bold text-[#1E291F]">Reviews & Banners ({banners.length})</h2>
+          <div className="space-y-2 max-h-96 overflow-y-auto text-xs">
+            {reviews.map((r) => (
+              <div key={r.id} className="p-3 rounded-xl bg-[#FFF8E6] border border-[#E6D9B8] flex justify-between gap-2">
+                <div>
+                  <div className="font-bold text-[#1E291F]">{r.customerName} · {r.rating}/5</div>
+                  <div className="text-[#475648]">{r.comment}</div>
                 </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 space-y-4">
-            <h2 className="text-base font-bold text-[#1E291F]">Reviews & Banners ({banners.length})</h2>
-            <div className="space-y-2 max-h-72 overflow-y-auto text-xs">
-              {reviews.map((r) => (
-                <div key={r.id} className="p-3 rounded-xl bg-[#FFF8E6] border border-[#E6D9B8] flex justify-between gap-2">
-                  <div>
-                    <div className="font-bold text-[#1E291F]">{r.customerName} · {r.rating}/5</div>
-                    <div className="text-[#475648]">{r.comment}</div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void updateDoc(doc(db, 'reviews', r.id), {
-                        status: r.status === 'published' ? 'hidden' : 'published',
-                      })
-                    }
-                    className="font-semibold text-[#4D694E] hover:underline shrink-0"
-                  >
-                    {r.status === 'published' ? 'Hide' : 'Publish'}
-                  </button>
-                </div>
-              ))}
-            </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void updateDoc(doc(db, 'reviews', r.id), {
+                      status: r.status === 'published' ? 'hidden' : 'published',
+                    })
+                  }
+                  className="font-semibold text-[#4D694E] hover:underline shrink-0"
+                >
+                  {r.status === 'published' ? 'Hide' : 'Publish'}
+                </button>
+              </div>
+            ))}
           </div>
         </div>
       )}

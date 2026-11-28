@@ -1,3 +1,6 @@
+export const MIN_PRODUCT_PRICE_PKR = 100;
+export const MAX_PRODUCT_PRICE_PKR = 40000;
+
 export function formatPkr(amount: number): string {
   const rounded = Math.round(Number.isFinite(amount) ? amount : 0);
   return `PKR ${rounded.toLocaleString('en-PK')}`;

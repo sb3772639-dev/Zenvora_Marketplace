@@ -29,7 +29,9 @@ import type {
   CartItem,
   Category,
   Coupon,
+  DeliveryLocation,
   DeliveryMethod,
+  PaymentMethod,
   PaymentProviderStatus,
   PlatformSettings,
   Product,
@@ -56,6 +58,22 @@ interface MarketplaceContextValue {
   cartTotalPkr: number;
   deliveryMethod: DeliveryMethod;
   setDeliveryMethod: (method: DeliveryMethod) => void;
+  deliveryLocation: DeliveryLocation;
+  setDeliveryLocation: (loc: DeliveryLocation) => void;
+  preferredPaymentMethod: PaymentMethod;
+  setPreferredPaymentMethod: (method: PaymentMethod) => void;
+  refreshPaymentProviders: () => Promise<PaymentProviderStatus | null>;
+  compareIds: string[];
+  toggleCompare: (productId: string) => void;
+  clearCompare: () => void;
+  followedSellerIds: string[];
+  toggleFollowStore: (sellerId: string) => void;
+  orderNote: string;
+  setOrderNote: (note: string) => void;
+  quickViewProduct: Product | null;
+  setQuickViewProduct: (product: Product | null) => void;
+  cartFeedback: string | null;
+  clearCartFeedback: () => void;
   addToCart: (product: Product, quantity?: number, size?: string, color?: string) => void;
   updateCartQuantity: (productId: string, quantity: number, size?: string, color?: string) => void;
   removeFromCart: (productId: string, size?: string, color?: string) => void;
@@ -92,7 +110,187 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       return [];
     }
   });
-  const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>('bykea');
+  const [deliveryMethod, setDeliveryMethodState] = useState<DeliveryMethod>(() => {
+    try {
+      const saved = localStorage.getItem('zenvora_delivery_method');
+      if (saved === 'bykea' || saved === 'indrive' || saved === 'yango' || saved === 'standard') {
+        return saved;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return 'bykea';
+  });
+  const [deliveryLocation, setDeliveryLocationState] = useState<DeliveryLocation>(() => {
+    try {
+      const raw = localStorage.getItem('zenvora_delivery_location');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<DeliveryLocation>;
+        const isLegacyEmptyLahore =
+          parsed.city === 'Lahore' &&
+          !parsed.address &&
+          !parsed.area &&
+          !parsed.phone &&
+          typeof parsed.latitude !== 'number';
+        return {
+          city:
+            typeof parsed.city === 'string' && parsed.city && !isLegacyEmptyLahore
+              ? parsed.city
+              : 'Karachi',
+          area: typeof parsed.area === 'string' ? parsed.area : '',
+          address: typeof parsed.address === 'string' ? parsed.address : '',
+          postalCode: typeof parsed.postalCode === 'string' ? parsed.postalCode : '',
+          phone: typeof parsed.phone === 'string' ? parsed.phone : '',
+          instructions: typeof parsed.instructions === 'string' ? parsed.instructions : '',
+          latitude: typeof parsed.latitude === 'number' ? parsed.latitude : undefined,
+          longitude: typeof parsed.longitude === 'number' ? parsed.longitude : undefined,
+        };
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return {
+      city: 'Karachi',
+      area: '',
+      address: '',
+      postalCode: '',
+      phone: '',
+      instructions: '',
+    };
+  });
+
+  function setDeliveryMethod(method: DeliveryMethod) {
+    setDeliveryMethodState(method);
+    try {
+      localStorage.setItem('zenvora_delivery_method', method);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function setDeliveryLocation(loc: DeliveryLocation) {
+    setDeliveryLocationState(loc);
+    try {
+      localStorage.setItem('zenvora_delivery_location', JSON.stringify(loc));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  const [preferredPaymentMethod, setPreferredPaymentMethodState] = useState<PaymentMethod>(() => {
+    try {
+      const saved = localStorage.getItem('zenvora_payment_method');
+      if (saved === 'cod' || saved === 'jazzcash' || saved === 'easypaisa') {
+        return saved;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return 'cod';
+  });
+
+  function setPreferredPaymentMethod(method: PaymentMethod) {
+    setPreferredPaymentMethodState(method);
+    try {
+      localStorage.setItem('zenvora_payment_method', method);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  async function refreshPaymentProviders(): Promise<PaymentProviderStatus | null> {
+    try {
+      const res = await fetch('/api/payments/config');
+      if (!res.ok) return null;
+      const data = (await res.json()) as PaymentProviderStatus;
+      setPaymentProviders(data);
+      return data;
+    } catch {
+      return null;
+    }
+  }
+
+  const [compareIds, setCompareIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('zenvora_compare_ids');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string').slice(0, 4) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  function toggleCompare(productId: string) {
+    setCompareIds((prev) => {
+      const exists = prev.includes(productId);
+      const next = exists ? prev.filter((id) => id !== productId) : [...prev, productId].slice(-4);
+      try {
+        localStorage.setItem('zenvora_compare_ids', JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }
+
+  function clearCompare() {
+    setCompareIds([]);
+    try {
+      localStorage.removeItem('zenvora_compare_ids');
+    } catch {
+      // Ignore
+    }
+  }
+
+  const [followedSellerIds, setFollowedSellerIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('zenvora_followed_stores');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+
+  function toggleFollowStore(sellerId: string) {
+    setFollowedSellerIds((prev) => {
+      const next = prev.includes(sellerId)
+        ? prev.filter((id) => id !== sellerId)
+        : [...prev, sellerId].slice(0, 50);
+      try {
+        localStorage.setItem('zenvora_followed_stores', JSON.stringify(next));
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  }
+
+  const [orderNote, setOrderNoteState] = useState<string>(() => {
+    try {
+      return localStorage.getItem('zenvora_order_note') || '';
+    } catch {
+      return '';
+    }
+  });
+
+  function setOrderNote(note: string) {
+    const clean = note.slice(0, 300);
+    setOrderNoteState(clean);
+    try {
+      localStorage.setItem('zenvora_order_note', clean);
+    } catch {
+      // Ignore
+    }
+  }
+
+  const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
+  const [cartFeedback, setCartFeedback] = useState<string | null>(null);
+  const cartToastTimerRef = useRef<number | null>(null);
+
+  function clearCartFeedback() {
+    setCartFeedback(null);
+  }
+
   const autoSeededRef = useRef(false);
 
   function normalizeSettings(raw: PlatformSettings): PlatformSettings {
@@ -147,9 +345,10 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   }
 
   function normalizeBanner(banner: Banner): Banner {
+    const seedMatch = SEED_BANNERS.find((s) => s.id === banner.id);
     const firstImg = banner.imageUrl || '';
     if (!firstImg || firstImg.startsWith('/src/assets/') || firstImg.startsWith('/assets/')) {
-      return { ...banner, imageUrl: CATALOG_IMAGES.hero };
+      return { ...banner, imageUrl: seedMatch?.imageUrl || CATALOG_IMAGES.hero };
     }
     return banner;
   }
@@ -157,7 +356,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   async function refreshPublicCatalog() {
     setLoadingCatalog(true);
     try {
-      const [prodSnap, catSnap, storeSnap, bannerSnap, couponSnap, settingsSnap] =
+      const [prodSnap, catSnap, storeSnap, bannerSnap, settingsSnap] =
         await Promise.all([
           getDocs(
             query(
@@ -169,7 +368,6 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           getDocs(collection(db, 'categories')),
           getDocs(query(collection(db, 'stores'), where('status', '==', 'approved'))),
           getDocs(query(collection(db, 'banners'), where('isActive', '==', true))),
-          getDocs(query(collection(db, 'coupons'), where('isActive', '==', true))),
           getDoc(doc(db, 'platform_settings', 'global')),
         ]);
 
@@ -185,7 +383,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           .map((d) => normalizeBanner({ id: d.id, ...d.data() } as Banner))
           .sort((a, b) => a.sortOrder - b.sortOrder)
       );
-      setDbCoupons(couponSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Coupon)));
+      setDbCoupons([]);
       if (settingsSnap.exists()) {
         setSettings(normalizeSettings(settingsSnap.data() as PlatformSettings));
       }
@@ -275,7 +473,12 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const products = dbProducts.length > 0 ? dbProducts : SEED_PRODUCTS;
   const categories = dbCategories.length > 0 ? dbCategories : SEED_CATEGORIES;
   const stores = dbStores.length > 0 ? dbStores : SEED_STORES;
-  const banners = dbBanners.length > 0 ? dbBanners : SEED_BANNERS;
+  const banners = useMemo(() => {
+    if (dbBanners.length === 0) return SEED_BANNERS;
+    const dbIds = new Set(dbBanners.map((b) => b.id));
+    const extras = SEED_BANNERS.filter((sb) => !dbIds.has(sb.id));
+    return [...dbBanners, ...extras].sort((a, b) => a.sortOrder - b.sortOrder);
+  }, [dbBanners]);
   const coupons = dbCoupons.length > 0 ? dbCoupons : SEED_COUPONS;
 
   // Load and sync persistent Cart & Wishlist when signed in
@@ -292,9 +495,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           if (Array.isArray(data.items)) {
             setCart(data.items);
           }
-          if (typeof data.couponCode === 'string') {
-            setAppliedCouponCode(data.couponCode);
-          }
+          setAppliedCouponCode('');
         }
       },
       (err) => handleFirestoreError(err, OperationType.GET, `carts/${firebaseUser.uid}`)
@@ -367,6 +568,9 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       });
     }
     void persistCart(next);
+    setCartFeedback(`Added "${product.name}" to cart`);
+    if (cartToastTimerRef.current) window.clearTimeout(cartToastTimerRef.current);
+    cartToastTimerRef.current = window.setTimeout(() => setCartFeedback(null), 2600);
   }
 
   function updateCartQuantity(productId: string, quantity: number, size?: string, color?: string) {
@@ -398,6 +602,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   async function clearCart() {
     setAppliedCouponCode('');
+    setOrderNote('');
     await persistCart([], '');
   }
 
@@ -406,45 +611,18 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     [cart]
   );
 
-  const appliedCoupon = useMemo(
-    () =>
-      coupons.find(
-        (c) => c.isActive && c.code.toUpperCase() === appliedCouponCode.toUpperCase()
-      ) ?? null,
-    [coupons, appliedCouponCode]
-  );
-
-  const cartDiscountPkr = useMemo(() => {
-    if (!appliedCoupon || cartSubtotalPkr < appliedCoupon.minOrderPkr) return 0;
-    if (appliedCoupon.discountType === 'fixed') {
-      return Math.min(appliedCoupon.discountValue, cartSubtotalPkr);
-    }
-    const raw = Math.round((cartSubtotalPkr * appliedCoupon.discountValue) / 100);
-    return appliedCoupon.maxDiscountPkr ? Math.min(raw, appliedCoupon.maxDiscountPkr) : raw;
-  }, [appliedCoupon, cartSubtotalPkr]);
+  const appliedCoupon: Coupon | null = null;
+  const cartDiscountPkr = 0;
 
   const cartShippingPkr = useMemo(() => {
     if (cart.length === 0) return 0;
     return getDeliveryFeePkr(deliveryMethod, cartSubtotalPkr, settings);
   }, [cart.length, cartSubtotalPkr, deliveryMethod, settings]);
 
-  const cartTotalPkr = Math.max(0, cartSubtotalPkr - cartDiscountPkr + cartShippingPkr);
+  const cartTotalPkr = Math.max(0, cartSubtotalPkr + cartShippingPkr);
 
-  function applyCouponCode(rawCode: string): { ok: boolean; message: string } {
-    const normalized = rawCode.trim().toUpperCase();
-    const match = coupons.find((c) => c.isActive && c.code.toUpperCase() === normalized);
-    if (!match) {
-      return { ok: false, message: 'Coupon code is invalid or expired.' };
-    }
-    if (cartSubtotalPkr < match.minOrderPkr) {
-      return {
-        ok: false,
-        message: `Minimum order of PKR ${match.minOrderPkr.toLocaleString('en-PK')} required for ${match.code}.`,
-      };
-    }
-    setAppliedCouponCode(match.code);
-    void persistCart(cart, match.code);
-    return { ok: true, message: `Coupon ${match.code} applied.` };
+  function applyCouponCode(_rawCode: string): { ok: boolean; message: string } {
+    return { ok: false, message: 'Discount vouchers are not enabled.' };
   }
 
   function clearCoupon() {
@@ -492,6 +670,22 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         cartTotalPkr,
         deliveryMethod,
         setDeliveryMethod,
+        deliveryLocation,
+        setDeliveryLocation,
+        preferredPaymentMethod,
+        setPreferredPaymentMethod,
+        refreshPaymentProviders,
+        compareIds,
+        toggleCompare,
+        clearCompare,
+        followedSellerIds,
+        toggleFollowStore,
+        orderNote,
+        setOrderNote,
+        quickViewProduct,
+        setQuickViewProduct,
+        cartFeedback,
+        clearCartFeedback,
         addToCart,
         updateCartQuantity,
         removeFromCart,

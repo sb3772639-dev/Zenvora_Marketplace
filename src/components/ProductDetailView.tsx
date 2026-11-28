@@ -2,17 +2,21 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Heart,
+  HelpCircle,
   MapPin,
   MessageCircle,
   Minus,
   Plus,
   RotateCcw,
+  Scale,
   Share2,
   ShieldCheck,
   ShoppingBag,
   Star,
   Store,
   Truck,
+  UserCheck,
+  UserPlus,
 } from 'lucide-react';
 import {
   collection,
@@ -27,6 +31,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useMarketplace } from '../context/MarketplaceContext';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { DELIVERY_OPTIONS, getDeliveryFeePkr } from '../lib/deliveryPartners';
 import {
   buildWhatsAppUrl,
   computeDiscountPercent,
@@ -37,7 +42,7 @@ import {
   PAKISTAN_CITIES,
 } from '../lib/formatters';
 import { PRIMARY_SUPPORT_PHONE } from '../lib/seedData';
-import type { Product, Review } from '../types/marketplace';
+import type { Product, ProductQuestion, Review } from '../types/marketplace';
 import { KineticText } from './KineticText';
 import { ProductCard } from './ProductCard';
 import { ProductImage } from './ProductImage';
@@ -49,6 +54,7 @@ interface ProductDetailViewProps {
   onVisitStore: (sellerId: string) => void;
   onBuyNow: () => void;
   onOpenAuth: () => void;
+  onOpenDelivery: () => void;
 }
 
 export function ProductDetailView({
@@ -57,9 +63,26 @@ export function ProductDetailView({
   onVisitStore,
   onBuyNow,
   onOpenAuth,
+  onOpenDelivery,
 }: ProductDetailViewProps) {
   const { firebaseUser, customerProfile, isAdmin } = useAuth();
-  const { products, isPreviewCatalog, addToCart, toggleWishlist, wishlistIds, settings } = useMarketplace();
+  const {
+    products,
+    stores,
+    isPreviewCatalog,
+    addToCart,
+    toggleWishlist,
+    wishlistIds,
+    compareIds,
+    toggleCompare,
+    followedSellerIds,
+    toggleFollowStore,
+    settings,
+    deliveryMethod,
+    setDeliveryMethod,
+    deliveryLocation,
+    setDeliveryLocation,
+  } = useMarketplace();
 
   const [selectedImageIdx, setSelectedImageIdx] = useState(0);
   const [selectedSize, setSelectedSize] = useState(product.sizes?.[0] || '');
@@ -71,7 +94,13 @@ export function ProductDetailView({
   const [reviewComment, setReviewComment] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
-  const [deliveryCity, setDeliveryCity] = useState<string>(customerProfile?.city || 'Lahore');
+  const [questions, setQuestions] = useState<ProductQuestion[]>([]);
+  const [questionText, setQuestionText] = useState('');
+  const [submittingQuestion, setSubmittingQuestion] = useState(false);
+  const [questionError, setQuestionError] = useState<string | null>(null);
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [replyBusyId, setReplyBusyId] = useState<string | null>(null);
+  const deliveryCity = deliveryLocation.city || customerProfile?.city || 'Karachi';
   const [copiedShare, setCopiedShare] = useState(false);
 
   const majorHubs = ['Karachi', 'Lahore', 'Islamabad', 'Rawalpindi'];
@@ -106,6 +135,23 @@ export function ProductDetailView({
     return () => unsub();
   }, [product.id]);
 
+  useEffect(() => {
+    const q = query(
+      collection(db, 'product_questions'),
+      where('productId', '==', product.id)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setQuestions(snap.docs.map((d) => ({ id: d.id, ...d.data() } as ProductQuestion)));
+      },
+      (err) => {
+        console.error('Product Q&A listener error:', err);
+      }
+    );
+    return () => unsub();
+  }, [product.id]);
+
   const relatedProducts = useMemo(
     () =>
       products
@@ -114,9 +160,19 @@ export function ProductDetailView({
     [products, product.id, product.categoryId]
   );
 
+  const sellerStore = useMemo(
+    () => stores.find((s) => s.sellerId === product.sellerId),
+    [stores, product.sellerId]
+  );
+
   const finalPrice = effectivePrice(product.pricePkr, product.discountPricePkr);
   const discountPct = computeDiscountPercent(product.pricePkr, product.discountPricePkr);
   const isWishlisted = wishlistIds.includes(product.id);
+  const isCompared = compareIds.includes(product.id);
+  const isFollowingStore = followedSellerIds.includes(product.sellerId);
+  const canAnswerQuestions =
+    Boolean(firebaseUser?.emailVerified) &&
+    (firebaseUser?.uid === product.sellerId || isAdmin);
   const outOfStock = product.stock <= 0;
 
   async function handleReviewSubmit(e: React.FormEvent) {
@@ -170,6 +226,63 @@ export function ProductDetailView({
       handleFirestoreError(err, OperationType.WRITE, `reviews/${reviewId}`);
     } finally {
       setSubmittingReview(false);
+    }
+  }
+
+  async function handleQuestionSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!firebaseUser) {
+      onOpenAuth();
+      return;
+    }
+    if (!firebaseUser.emailVerified) {
+      setQuestionError('Please verify your email address before asking a question.');
+      return;
+    }
+    const cleanQ = questionText.trim();
+    if (cleanQ.length < 5) {
+      setQuestionError('Please enter at least 5 characters for your question.');
+      return;
+    }
+    setSubmittingQuestion(true);
+    setQuestionError(null);
+    const questionId = generateSafeId('pq');
+    try {
+      await setDoc(doc(db, 'product_questions', questionId), {
+        productId: product.id,
+        productName: product.name.slice(0, 140),
+        sellerId: product.sellerId,
+        customerId: firebaseUser.uid,
+        customerName: (customerProfile?.fullName || firebaseUser.displayName || 'Customer').slice(0, 80),
+        question: cleanQ.slice(0, 400),
+        status: 'open',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      setQuestionText('');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `product_questions/${questionId}`);
+    } finally {
+      setSubmittingQuestion(false);
+    }
+  }
+
+  async function handleAnswerQuestion(qItem: ProductQuestion) {
+    if (!firebaseUser || !firebaseUser.emailVerified) return;
+    const ans = (replyDrafts[qItem.id] || '').trim();
+    if (!ans) return;
+    setReplyBusyId(qItem.id);
+    try {
+      await updateDoc(doc(db, 'product_questions', qItem.id), {
+        answer: ans.slice(0, 600),
+        status: 'answered',
+        updatedAt: serverTimestamp(),
+      });
+      setReplyDrafts((prev) => ({ ...prev, [qItem.id]: '' }));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `product_questions/${qItem.id}`);
+    } finally {
+      setReplyBusyId(null);
     }
   }
 
@@ -373,6 +486,19 @@ export function ProductDetailView({
               </button>
               <button
                 type="button"
+                onClick={() => toggleCompare(product.id)}
+                aria-label={isCompared ? 'Remove from compare' : 'Add to compare'}
+                title={isCompared ? 'Remove from compare' : 'Compare side by side'}
+                className={`p-3 rounded-xl border transition-colors ${
+                  isCompared
+                    ? 'border-[#4D694E] bg-[#EEF3EE] text-[#4D694E]'
+                    : 'border-[#D6C79E] text-[#354436] hover:border-[#4D694E]'
+                }`}
+              >
+                <Scale className="w-5 h-5" />
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   const text = `${product.name} — ${formatPkr(finalPrice)} on ${settings.marketplaceName}`;
                   navigator.clipboard?.writeText(`${text}\n${window.location.href}`).catch(() => {});
@@ -406,13 +532,53 @@ export function ProductDetailView({
 
             {/* Daraz-style Delivery & Service Warranty Box */}
             <div className="rounded-xl border border-[#E6D9B8] bg-[#FFF8E6] p-4 space-y-3 text-xs">
+              <div className="space-y-1.5 pb-2.5 border-b border-[#E6D9B8]">
+                <div className="flex items-center justify-between text-[#354436] font-semibold">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Truck className="w-3.5 h-3.5 text-[#4D694E]" />
+                    Delivery Option (Rider / Courier)
+                  </span>
+                  <span className="text-[#4D694E] tabular-nums font-bold">
+                    {(() => {
+                      const fee = getDeliveryFeePkr(deliveryMethod, finalPrice * qty, settings);
+                      return fee === 0 ? 'Free Delivery' : formatPkr(fee);
+                    })()}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  {DELIVERY_OPTIONS.map((opt) => {
+                    const fee = getDeliveryFeePkr(opt.id, finalPrice * qty, settings);
+                    const active = deliveryMethod === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setDeliveryMethod(opt.id)}
+                        className={`px-2 py-1.5 rounded-lg border text-left transition-colors ${
+                          active
+                            ? 'bg-[#4D694E] text-[#FFF3D5] border-[#4D694E]'
+                            : 'bg-[#FFFDF7] text-[#354436] border-[#D6C79E] hover:border-[#4D694E]'
+                        }`}
+                      >
+                        <div className="text-[11px] font-bold truncate">{opt.courierLabel}</div>
+                        <div className={`text-[10px] tabular-nums ${active ? 'text-[#FFF3D5]/90' : 'text-[#667567]'}`}>
+                          {fee === 0 ? 'Free' : formatPkr(fee)}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#E6D9B8]">
-                <div className="flex items-center gap-2 text-[#354436]">
+                <div className="flex flex-wrap items-center gap-2 text-[#354436]">
                   <MapPin className="w-4 h-4 text-[#4D694E] shrink-0" />
                   <span>Deliver to:</span>
                   <select
                     value={deliveryCity}
-                    onChange={(e) => setDeliveryCity(e.target.value)}
+                    onChange={(e) =>
+                      setDeliveryLocation({ ...deliveryLocation, city: e.target.value })
+                    }
                     aria-label="Select delivery city"
                     className="px-2 py-1 rounded-md border border-[#D6C79E] bg-[#FFFDF7] text-xs font-semibold text-[#1E291F] focus:outline-none focus:border-[#4D694E]"
                   >
@@ -422,11 +588,16 @@ export function ProductDetailView({
                       </option>
                     ))}
                   </select>
+                  <button
+                    type="button"
+                    onClick={onOpenDelivery}
+                    className="text-[11px] font-bold text-[#4D694E] hover:underline"
+                  >
+                    GPS & Full Address →
+                  </button>
                 </div>
                 <span className="font-semibold text-[#1E291F] tabular-nums">
-                  {finalPrice * qty >= settings.freeShippingThresholdPkr
-                    ? 'Free Delivery'
-                    : formatPkr(settings.flatShippingPkr)}
+                  {estimatedDays}
                 </span>
               </div>
 
@@ -445,20 +616,49 @@ export function ProductDetailView({
                 </div>
               </div>
 
-              <div className="pt-2 border-t border-[#E6D9B8] flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-[#354436]">
+              <div className="pt-2.5 border-t border-[#E6D9B8] flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[#354436] min-w-0">
                   <Store className="w-4 h-4 text-[#4D694E] shrink-0" />
-                  <span>
-                    Sold by <strong>{product.storeName}</strong>
-                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate">
+                      Sold by <strong className="text-[#1E291F]">{product.storeName}</strong>
+                    </div>
+                    <div className="text-[11px] text-[#667567] tabular-nums">
+                      {sellerStore?.city || 'Karachi'} · ★ {(sellerStore?.rating ?? 4.8).toFixed(1)}
+                      {typeof sellerStore?.totalSales === 'number' ? ` · ${sellerStore.totalSales} sales` : ''}
+                    </div>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onVisitStore(product.sellerId)}
-                  className="text-xs font-bold text-[#4D694E] hover:underline whitespace-nowrap"
-                >
-                  Visit Store →
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleFollowStore(product.sellerId)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors ${
+                      isFollowingStore
+                        ? 'border-[#4D694E] bg-[#4D694E] text-[#FFF3D5]'
+                        : 'border-[#D6C79E] bg-[#FFFDF7] text-[#354436] hover:border-[#4D694E]'
+                    }`}
+                  >
+                    {isFollowingStore ? (
+                      <>
+                        <UserCheck className="w-3.5 h-3.5" />
+                        Following
+                      </>
+                    ) : (
+                      <>
+                        <UserPlus className="w-3.5 h-3.5" />
+                        Follow Store
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onVisitStore(product.sellerId)}
+                    className="text-xs font-bold text-[#4D694E] hover:underline whitespace-nowrap"
+                  >
+                    Visit Store →
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -560,6 +760,102 @@ export function ProductDetailView({
                   </div>
                   {rev.title && <h4 className="text-sm font-semibold text-[#1E291F]">{rev.title}</h4>}
                   <p className="text-sm text-[#475648] mt-0.5">{rev.comment}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Product Questions & Answers (Daraz-style Q&A) */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+        <div className="lg:col-span-5 bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6 h-fit">
+          <div className="flex items-center gap-2 mb-1">
+            <HelpCircle className="w-4 h-4 text-[#4D694E]" />
+            <h2 className="text-lg font-bold text-[#1E291F]">Ask the Seller</h2>
+          </div>
+          <p className="text-xs text-[#667567] mb-4">
+            Have a question about sizing, material, warranty, or Karachi/nationwide delivery?
+          </p>
+
+          <form onSubmit={handleQuestionSubmit} className="space-y-3">
+            <textarea
+              rows={3}
+              required
+              minLength={5}
+              maxLength={400}
+              value={questionText}
+              onChange={(e) => setQuestionText(e.target.value)}
+              placeholder="Ask about size fit, box contents, or dispatch time..."
+              className="w-full px-3 py-2 rounded-lg border border-[#D6C79E] bg-[#FFF8E6] text-[#1E291F] placeholder:text-[#8B988C] text-sm focus:outline-none focus:border-[#4D694E]"
+            />
+            {questionError && <p className="text-xs text-red-600">{questionError}</p>}
+            <button
+              type="submit"
+              disabled={submittingQuestion}
+              className="w-full py-2.5 rounded-xl bg-[#4D694E] text-[#FFF3D5] text-sm font-semibold hover:bg-[#3B523C] disabled:opacity-60 transition-colors"
+            >
+              {submittingQuestion
+                ? 'Posting Question...'
+                : firebaseUser
+                ? 'Post Question'
+                : 'Sign In to Ask'}
+            </button>
+          </form>
+        </div>
+
+        <div className="lg:col-span-7 bg-[#FFFDF7] border border-[#E6D9B8] rounded-2xl p-6">
+          <h2 className="text-lg font-bold text-[#1E291F] mb-4">
+            Questions About This Product ({questions.length})
+          </h2>
+          {questions.length === 0 ? (
+            <p className="text-sm text-[#667567]">
+              No customer questions yet. Ask {product.storeName} directly using the form.
+            </p>
+          ) : (
+            <div className="space-y-4">
+              {questions.map((qItem) => (
+                <div
+                  key={qItem.id}
+                  className="p-4 rounded-xl bg-[#FFF8E6] border border-[#E6D9B8] space-y-2"
+                >
+                  <div className="flex items-center justify-between text-xs text-[#667567]">
+                    <span className="font-bold text-[#1E291F]">Q: {qItem.question}</span>
+                    <span className="shrink-0 ml-2">{formatTimestamp(qItem.createdAt)}</span>
+                  </div>
+                  <div className="text-[11px] text-[#667567]">Asked by {qItem.customerName}</div>
+
+                  {qItem.answer ? (
+                    <div className="pt-2 border-t border-[#E6D9B8] text-sm text-[#263627]">
+                      <span className="font-bold text-[#4D694E]">Store Answer: </span>
+                      {qItem.answer}
+                    </div>
+                  ) : canAnswerQuestions ? (
+                    <div className="pt-2 border-t border-[#E6D9B8] flex gap-2">
+                      <input
+                        type="text"
+                        maxLength={600}
+                        value={replyDrafts[qItem.id] || ''}
+                        onChange={(e) =>
+                          setReplyDrafts((prev) => ({ ...prev, [qItem.id]: e.target.value }))
+                        }
+                        placeholder="Write seller reply..."
+                        className="flex-1 px-3 py-1.5 rounded-lg border border-[#D6C79E] bg-[#FFFDF7] text-xs focus:outline-none focus:border-[#4D694E]"
+                      />
+                      <button
+                        type="button"
+                        disabled={replyBusyId === qItem.id || !(replyDrafts[qItem.id] || '').trim()}
+                        onClick={() => void handleAnswerQuestion(qItem)}
+                        className="px-3 py-1.5 rounded-lg bg-[#4D694E] text-[#FFF3D5] text-xs font-bold hover:bg-[#3B523C] disabled:opacity-50"
+                      >
+                        {replyBusyId === qItem.id ? 'Saving...' : 'Reply'}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="text-xs italic text-[#667567]">
+                      Awaiting reply from {product.storeName}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
